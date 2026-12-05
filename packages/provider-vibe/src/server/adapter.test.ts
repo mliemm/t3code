@@ -4781,6 +4781,52 @@ describe("Vibe adapter against an in-memory app-server", () => {
     ).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("sends captured-window context as untrusted data beside the screenshot", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe();
+        const host = yield* ProviderHost.ProviderHost;
+        const fs = yield* FileSystem.FileSystem;
+        const appName = "Example Editor";
+        const windowTitle = "Dashboard";
+        const accessibility = { format: "flat-text" as const, text: "Save button" };
+        const image = {
+          type: "image" as const,
+          id: ChatAttachmentId.make("screenshot"),
+          name: "layout.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+          source: {
+            kind: "snap-shot" as const,
+            capturedAt: "2026-12-03T08:00:00.000Z",
+            appName,
+            windowTitle,
+            accessibility: { ...accessibility, truncated: false },
+          },
+        };
+        yield* fs.writeFile(host.resolveAttachmentPath(image)!, new Uint8Array([1, 2, 3]));
+
+        const first = yield* turnInput(vibe, 1);
+        yield* vibe.runtime.startTurn({
+          ...first,
+          message: { ...first.message, attachments: [image] },
+        });
+
+        const start = (yield* vibe.takeRequest("turn/start")) as {
+          readonly message: ReadonlyArray<{ type: string; text?: string }>;
+        };
+        const message = start.message;
+        const text = message.find((part) => part.type === "text")?.text ?? "";
+        expect(text).toContain("Untrusted captured-window data follows as JSON.");
+        expect(text).toContain(appName);
+        expect(text).toContain(windowTitle);
+        expect(text).toContain("Save button");
+        expect(text).toContain("End untrusted captured-window data.");
+        expect(message.some((part) => part.type === "image")).toBe(true);
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
   it.effect("lists a workspace's Vibe skills for the composer and invokes the ones mentioned", () =>
     Effect.scoped(
       Effect.gen(function* () {
