@@ -4,6 +4,8 @@ import type {
   OrchestrationV2WebSearchResult,
 } from "@t3tools/contracts";
 
+import { VIBE_PROVIDER } from "./appServerSupport.ts";
+
 type HistoryItemBase = Omit<
   Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
   "type" | "toolName" | "input" | "output" | "status" | "title"
@@ -91,9 +93,23 @@ function effectOutput(state: Record<string, unknown> | undefined): string | unde
   return typeof output === "string" ? output : JSON.stringify(output, null, 2);
 }
 
+const isCompaction = (entry: Record<string, unknown>) =>
+  entry["type"] === "checkpoint" && entry["kind"] === "compaction";
+
+const compactionFailed = (entry: Record<string, unknown>) =>
+  asRecord(asRecord(entry["details"])?.["error"]) !== undefined;
+
+/** Whether an entry records a compaction that replaced the context. */
+export function vibeContextCompacted(entry: Record<string, unknown>): boolean {
+  return (
+    isCompaction(entry) && entry["generationStatus"] === "completed" && !compactionFailed(entry)
+  );
+}
+
 /**
- * Projects a non-message Vibe history entry (`reasoning` or `effect`) to a turn item.
- * Returns undefined for entries the timeline does not show (callbacks, notices, checkpoints).
+ * Projects a non-message Vibe history entry to a turn item.
+ * Returns undefined for entries the timeline does not show (callbacks, notices, and
+ * checkpoints other than compaction).
  */
 export function vibeHistoryTurnItem(
   base: HistoryItemBase,
@@ -110,6 +126,19 @@ export function vibeHistoryTurnItem(
       type: "reasoning",
       text: reasoning,
       streaming,
+    };
+  }
+  if (isCompaction(entry)) {
+    // A `/compact` turn projects its own row: Vibe sends this entry after the reply ends it.
+    if (asRecord(entry["details"])?.["trigger"] === "manual") return undefined;
+    const running = entry["generationStatus"] === "in_progress";
+    return {
+      ...base,
+      status: running ? "running" : compactionFailed(entry) ? "failed" : "completed",
+      completedAt: running ? null : base.updatedAt,
+      title: str(entry["message"]) ?? null,
+      type: "compaction",
+      driver: VIBE_PROVIDER,
     };
   }
   if (entry["type"] !== "effect") return undefined;

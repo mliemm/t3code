@@ -51,7 +51,8 @@ export class VibeAppServerTerminatedError extends Schema.TaggedError<VibeAppServ
   },
 ) {
   override get message(): string {
-    return `vibe-app-server exited (code ${this.exitCode ?? "unknown"}).`;
+    const exit = `vibe-app-server exited (code ${this.exitCode ?? "unknown"}).`;
+    return this.stderrTail ? `${exit}\n${this.stderrTail}` : exit;
   }
 }
 

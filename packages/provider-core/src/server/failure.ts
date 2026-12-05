@@ -146,6 +146,9 @@ function curatedCauseMessages(cause: unknown): {
         case "ClaudeConversationNotFoundError":
         case "CursorModelUnavailableError":
         case "VibeModelUnavailableError":
+        // The app server names why it refused or died; the message is redacted and bounded.
+        case "VibeAppServerRequestError":
+        case "VibeAppServerTerminatedError":
         case "CodexGoalObjectiveTooLongError":
         case "CodexAppServerUnresponsiveError":
         case "CodexAppServerRetiredError":
@@ -298,7 +301,7 @@ function replaceUnsafeControlCharacters(value: string): string {
   return sanitized.join("");
 }
 
-function redactProviderFailureText(value: string): string {
+export function redactProviderFailureText(value: string): string {
   return replaceUnsafeControlCharacters(value)
     .replace(/\bhttps?:\/\/[^\s<>"']+/giu, redactUrl)
     .replace(/\b(Bearer|Basic)\s+[^\s,;]+/giu, "$1 [REDACTED]")

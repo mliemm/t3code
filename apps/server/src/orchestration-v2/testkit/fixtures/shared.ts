@@ -380,6 +380,12 @@ export const ACP_REGISTRY_MODEL_SELECTION = {
   model: "default",
 } satisfies ModelSelection;
 
+/** The flash model the Vibe provider was added for, so the fixture covers it. */
+export const VIBE_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make("vibe"),
+  model: "deepseek-v4-1-flash-1017",
+} satisfies ModelSelection;
+
 export const READ_ONLY_ON_REQUEST_POLICY = {
   approvalPolicy: "on-request",
   sandboxPolicy: {

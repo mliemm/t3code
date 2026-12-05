@@ -220,6 +220,31 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Additional CLI arguments passed to pi --mode rpc on session start."),
   ],
   [
+    "Path to the Mistral Vibe app server binary.",
+    msg("Path to the Mistral Vibe app server binary."),
+  ],
+  ["Use a local model", msg("Use a local model")],
+  [
+    "Point Vibe's local model option at an OpenAI-compatible server such as vLLM, Ollama, LM Studio, or llama.cpp.",
+    msg(
+      "Point Vibe's local model option at an OpenAI-compatible server such as vLLM, Ollama, LM Studio, or llama.cpp.",
+    ),
+  ],
+  ["Local API URL", msg("Local API URL")],
+  [
+    "OpenAI-compatible endpoint. vLLM commonly uses port 8000; Ollama normally uses port 11434.",
+    msg(
+      "OpenAI-compatible endpoint. vLLM commonly uses port 8000; Ollama normally uses port 11434.",
+    ),
+  ],
+  ["Local model ID", msg("Local model ID")],
+  [
+    "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
+    msg(
+      "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
+    ),
+  ],
+  [
     "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
     msg(
       "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",

@@ -53,3 +53,14 @@ export function accountViewToUsageLimits(
   };
   return makeUsageLimits({ checkedAt, windows: [window] });
 }
+
+/**
+ * When a quota failure lifts: the monthly reset, once that allowance is spent. A rate limit with
+ * allowance left, or billed pay-as-you-go, says nothing about the month.
+ */
+export function vibeUsageLimitResetAt(account: AccountView, errorCode: unknown): string | null {
+  const budget = account.budget;
+  if (!budget || !(budget.usagePercentage >= 100)) return null;
+  const rateLimit = errorCode !== "usage_limit" && errorCode !== "model_billing_denied";
+  return rateLimit && budget.paygEnabled === true ? null : (budget.resetAt ?? null);
+}

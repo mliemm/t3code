@@ -97,6 +97,7 @@ describe("native Vibe callbacks", () => {
       vibeCallback({ callback: { callbackId: "approval-1", detail: { kind: "approval" } } }),
     ).toEqual({
       callbackId: "approval-1",
+      entryId: "approval-1",
       kind: "permission",
       questions: [],
     });

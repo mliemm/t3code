@@ -5,7 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { getProviderModelCapabilities } from "./providerModels";
+import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "./providerModels";
 
 const PROVIDER = ProviderDriverKind.make("claudeAgent");
 
@@ -60,5 +60,19 @@ describe("getProviderModelCapabilities", () => {
     expect(getProviderModelCapabilities(models, " custom-model ", PROVIDER)).toEqual(
       customCapabilities,
     );
+  });
+});
+
+describe("keepsUnavailableModelOptions", () => {
+  it("keeps a runtime-catalog model that a refresh omits", () => {
+    expect(
+      keepsUnavailableModelOptions(ProviderDriverKind.make("vibe"), "deepseek-v4-1-flash-1017"),
+    ).toBe(true);
+  });
+
+  it("drops a model for a provider whose catalog is static", () => {
+    expect(
+      keepsUnavailableModelOptions(ProviderDriverKind.make("claudeAgent"), "claude-sonnet-5-5"),
+    ).toBe(false);
   });
 });

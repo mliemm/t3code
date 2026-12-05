@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -51,6 +52,10 @@ export const PublicSession = Schema.Struct({
   reasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
   tokenUsage: Schema.optional(Schema.NullOr(TokenUsage)),
   contextUsage: Schema.optional(Schema.NullOr(TokenUsage)),
+  /** Scheduled prompts saved with the session. */
+  loops: Schema.optional(Schema.Array(Schema.Unknown)),
+  /** Omitted while the session has no goal. */
+  goal: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
 export type PublicSession = typeof PublicSession.Type;
 
@@ -84,6 +89,19 @@ export type PublicSessionState = typeof PublicSessionState.Type;
 const EventWatermark = Schema.Struct({
   lastEventId: Schema.optional(Schema.Number),
 });
+
+const GoalResult = Schema.Struct({ goal: Schema.optional(Schema.NullOr(Schema.Unknown)) });
+
+/** The browser sign-in wizard's attempt, polled until it completes or fails. */
+export const SetupOidcStartResult = Schema.Struct({ attemptId: Schema.String });
+export type SetupOidcStartResult = typeof SetupOidcStartResult.Type;
+
+export const SetupOidcPollResult = Schema.Struct({
+  status: Schema.String,
+  authorizationUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  detail: Schema.optional(Schema.NullOr(Schema.String)),
+});
+export type SetupOidcPollResult = typeof SetupOidcPollResult.Type;
 
 export const SessionStartResult = Schema.Struct({
   ...EventWatermark.fields,
@@ -130,14 +148,14 @@ export const AccountView = Schema.Struct({
 export type AccountView = typeof AccountView.Type;
 export const AccountReadResult = Schema.Struct({ account: AccountView });
 
-const IdentityScope = Schema.NullOr(Schema.Struct({ id: Schema.String }));
-const IdentityView = Schema.Struct({
+const IdentityEntityView = Schema.Struct({ id: Schema.String });
+export const IdentityView = Schema.Struct({
   id: Schema.String,
-  workspace: Schema.optional(IdentityScope),
-  organization: Schema.optional(IdentityScope),
+  workspace: Schema.optional(Schema.NullOr(IdentityEntityView)),
+  organization: Schema.optional(Schema.NullOr(IdentityEntityView)),
 });
-type IdentityView = typeof IdentityView.Type;
-const IdentityReadResult = Schema.Struct({
+export type IdentityView = typeof IdentityView.Type;
+export const IdentityReadResult = Schema.Struct({
   identity: Schema.optional(Schema.NullOr(IdentityView)),
 });
 
@@ -199,7 +217,38 @@ export const ModelWriteResult = Schema.Struct({
   rejected: Schema.optional(Schema.Boolean),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
+  /** The write reloads `config.toml`, which can turn the bypass on mid session. */
+  runtime: Schema.optional(
+    Schema.Struct({ bypassToolPermissions: Schema.optional(Schema.Boolean) }),
+  ),
 });
+
+export const SessionCompactResult = Schema.Struct({ summary: Schema.String });
+
+/** `RuntimeMutationResponse`, cut to what says what the session may run unasked. */
+export const AgentUpdateResult = Schema.Struct({
+  runtime: Schema.Struct({
+    activeAgent: Schema.Struct({ name: Schema.String }),
+    /** Absent before Vibe split agents from policies; `activeAgent` is the policy then. */
+    activeApprovalPolicy: Schema.optional(Schema.Struct({ name: Schema.String })),
+    bypassToolPermissions: Schema.optional(Schema.Boolean),
+  }),
+});
+
+/** `ConfigEffectiveReadResponse`: the config dumped with its Python field names. */
+export const EffectiveConfigResult = Schema.Struct({
+  config: Schema.Struct({ enabled_tools: Schema.Array(Schema.String) }),
+});
+
+const VibeSkill = Schema.Struct({
+  name: Schema.String,
+  description: Schema.optional(Schema.String),
+  userInvocable: Schema.optional(Schema.Boolean),
+  enabled: Schema.optional(Schema.Boolean),
+  scope: Schema.optional(Schema.String),
+});
+export type VibeSkill = typeof VibeSkill.Type;
+export const SkillsListResult = Schema.Struct({ skills: Schema.Array(VibeSkill) });
 
 export interface VibeAppServerClientOptions {
   readonly logIncoming?: boolean;
@@ -207,7 +256,14 @@ export interface VibeAppServerClientOptions {
   readonly logger?: (
     event: VibeProtocol.VibeAppServerProtocolLogEvent,
   ) => Effect.Effect<void, never>;
+  /** Redacts stderr before it can enter an error; without it the stderr tail is left out. */
+  readonly redactStderr?: (text: string) => string;
 }
+
+// Small enough to survive the 4096 character bound on a provider failure message.
+const STDERR_TAIL_MAX_CHARS = 2_000;
+// Wider than the tail, so a long line is still whole when it is redacted.
+const STDERR_BUFFER_MAX_CHARS = 16_000;
 
 type ServerRequestHandler = (
   method: string,
@@ -247,6 +303,8 @@ export class VibeAppServerClient extends Context.Service<
     readonly initialize: (input: {
       clientName: string;
       clientVersion: string;
+      /** Vibe picks the connection's credential by entrypoint: `cli`, `acp`, `desktop`, `programmatic`. */
+      entrypoint?: string;
       capabilities?: unknown;
     }) => Effect.Effect<InitializeResult, VibeError.VibeAppServerError>;
     readonly initialized: () => Effect.Effect<void, VibeError.VibeAppServerError>;
@@ -272,12 +330,51 @@ export class VibeAppServerClient extends Context.Service<
       sessionId: string;
       agentConfig?: unknown;
       historyLimit?: number;
+      /** Ends the turn a stopped process left running instead of carrying it on. */
+      interruptLeftTurn?: boolean | undefined;
     }) => Effect.Effect<SessionResumeResult, VibeError.VibeAppServerError>;
+    /** Switches the agent, or the approval policy when `agentName` names one. */
+    readonly sessionAgentUpdate: (input: {
+      sessionId: string;
+      agentName: string;
+    }) => Effect.Effect<typeof AgentUpdateResult.Type, VibeError.VibeAppServerError>;
+    /** What the session runs now, in the same shape a policy switch answers with. */
+    readonly runtimeRead: (
+      sessionId: string,
+    ) => Effect.Effect<typeof AgentUpdateResult.Type, VibeError.VibeAppServerError>;
+    /** The config the session runs with, its agent's own settings applied. */
+    readonly configEffectiveRead: (
+      sessionId: string,
+    ) => Effect.Effect<typeof EffectiveConfigResult.Type, VibeError.VibeAppServerError>;
+    /** Moves a session to another folder; a resume keeps the one it saved. */
+    readonly sessionRelocate: (input: {
+      sessionId: string;
+      cwd: string;
+    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly sessionRead: (input: {
       sessionId: string;
       history?: unknown;
       turns?: unknown;
     }) => Effect.Effect<SessionStartResult, VibeError.VibeAppServerError>;
+    readonly goalGet: (
+      sessionId: string,
+    ) => Effect.Effect<typeof GoalResult.Type, VibeError.VibeAppServerError>;
+    /** Without an `objective` this edits the current goal; `replace` starts a new one. */
+    readonly goalSet: (input: {
+      sessionId: string;
+      objective?: string;
+      status?: "active" | "paused";
+      replace?: boolean;
+    }) => Effect.Effect<typeof GoalResult.Type, VibeError.VibeAppServerError>;
+    readonly goalClear: (input: {
+      sessionId: string;
+      expectedGoalId: string;
+    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    /** Adds to what the model reads, without a turn or a transcript entry. Refused mid-turn. */
+    readonly sessionContextInject: (input: {
+      sessionId: string;
+      input: ReadonlyArray<unknown>;
+    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly sessionList: (
       params?: unknown,
     ) => Effect.Effect<typeof SessionListResult.Type, VibeError.VibeAppServerError>;
@@ -288,6 +385,20 @@ export class VibeAppServerClient extends Context.Service<
       sessionId: string;
       reason?: string | undefined;
     }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    /** Drops history from `entryId` onward; `inplace` rewrites the session instead of forking it. */
+    readonly sessionRewind: (input: {
+      sessionId: string;
+      entryId: string;
+      inplace?: boolean | undefined;
+    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    /** Answers once the compaction has finished; its history updates follow the reply. */
+    readonly sessionCompact: (
+      sessionId: string,
+    ) => Effect.Effect<typeof SessionCompactResult.Type, VibeError.VibeAppServerError>;
+    /** The skills of a session, or those a session opened in `cwd` would offer. */
+    readonly skillsList: (
+      input: { readonly sessionId: string } | { readonly cwd: string },
+    ) => Effect.Effect<typeof SkillsListResult.Type, VibeError.VibeAppServerError>;
     readonly turnStart: (input: {
       sessionId: string;
       message: ReadonlyArray<unknown>;
@@ -307,6 +418,10 @@ export class VibeAppServerClient extends Context.Service<
     readonly turnInterrupt: (input: {
       sessionId: string;
       expectedTurnId: string;
+    }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    readonly sessionSubagentsInterrupt: (input: {
+      sessionId: string;
+      reason: string;
     }) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
     readonly sessionHistoryList: (input: {
       sessionId: string;
@@ -338,9 +453,16 @@ export class VibeAppServerClient extends Context.Service<
       repoLocalPaths: ReadonlyArray<string>;
       sessionCwd?: string | null | undefined;
     }) => Effect.Effect<ReadonlyArray<GitCheckout>, VibeError.VibeAppServerError>;
-    readonly setupStatus: (
-      sessionId?: string,
-    ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    readonly setupStatus: () => Effect.Effect<unknown, VibeError.VibeAppServerError>;
+    /** Starts the browser sign-in wizard. Vibe serves it only with `VIBE_CLI_OIDC_ENABLED` on. */
+    readonly setupOidcStart: () => Effect.Effect<
+      SetupOidcStartResult,
+      VibeError.VibeAppServerError
+    >;
+    readonly setupOidcPoll: (
+      attemptId: string,
+    ) => Effect.Effect<SetupOidcPollResult, VibeError.VibeAppServerError>;
+    readonly setupOidcClear: () => Effect.Effect<void, VibeError.VibeAppServerError>;
     readonly providerAuthRead: (
       sessionId: string,
     ) => Effect.Effect<unknown, VibeError.VibeAppServerError>;
@@ -454,7 +576,11 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
 
     initialize: Effect.fn("VibeAppServerClient.initialize")(function* (input) {
       return yield* typed("initialize", InitializeResult, {
-        clientInfo: { name: input.clientName, version: input.clientVersion },
+        clientInfo: {
+          name: input.clientName,
+          version: input.clientVersion,
+          ...(input.entrypoint !== undefined ? { entrypoint: input.entrypoint } : {}),
+        },
         ...(input.capabilities !== undefined ? { capabilities: input.capabilities } : {}),
       });
     }),
@@ -493,7 +619,24 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         sessionId: input.sessionId,
         ...(input.agentConfig !== undefined ? { agentConfig: input.agentConfig } : {}),
         ...(input.historyLimit !== undefined ? { historyLimit: input.historyLimit } : {}),
+        ...(input.interruptLeftTurn !== undefined
+          ? { interruptLeftTurn: input.interruptLeftTurn }
+          : {}),
       });
+    }),
+    sessionAgentUpdate: Effect.fn("VibeAppServerClient.sessionAgentUpdate")(function* (input) {
+      return yield* typed("session/agent/update", AgentUpdateResult, input);
+    }),
+    runtimeRead: Effect.fn("VibeAppServerClient.runtimeRead")(function* (sessionId) {
+      return yield* typed("runtime/read", AgentUpdateResult, { sessionId });
+    }),
+    configEffectiveRead: Effect.fn("VibeAppServerClient.configEffectiveRead")(
+      function* (sessionId) {
+        return yield* typed("config/effective/read", EffectiveConfigResult, { sessionId });
+      },
+    ),
+    sessionRelocate: Effect.fn("VibeAppServerClient.sessionRelocate")(function* (input) {
+      return yield* requestRaw("session/relocate", input);
     }),
     sessionRead: Effect.fn("VibeAppServerClient.sessionRead")(function* (input) {
       return yield* typed("session/read", SessionStartResult, {
@@ -501,6 +644,18 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         ...(input.history !== undefined ? { history: input.history } : {}),
         ...(input.turns !== undefined ? { turns: input.turns } : {}),
       });
+    }),
+    goalGet: Effect.fn("VibeAppServerClient.goalGet")(function* (sessionId) {
+      return yield* typed("goal/get", GoalResult, { sessionId });
+    }),
+    goalSet: Effect.fn("VibeAppServerClient.goalSet")(function* (input) {
+      return yield* typed("goal/set", GoalResult, input);
+    }),
+    goalClear: Effect.fn("VibeAppServerClient.goalClear")(function* (input) {
+      return yield* requestRaw("goal/clear", input);
+    }),
+    sessionContextInject: Effect.fn("VibeAppServerClient.sessionContextInject")(function* (input) {
+      return yield* requestRaw("session/context/inject", input);
     }),
     sessionList: Effect.fn("VibeAppServerClient.sessionList")(function* (params) {
       return yield* typed("session/list", SessionListResult, params ?? {});
@@ -513,6 +668,19 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         sessionId: input.sessionId,
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
       });
+    }),
+    sessionRewind: Effect.fn("VibeAppServerClient.sessionRewind")(function* (input) {
+      return yield* requestRaw("session/rewind", {
+        sessionId: input.sessionId,
+        entryId: input.entryId,
+        ...(input.inplace !== undefined ? { inplace: input.inplace } : {}),
+      });
+    }),
+    sessionCompact: Effect.fn("VibeAppServerClient.sessionCompact")(function* (sessionId) {
+      return yield* typed("session/compact", SessionCompactResult, { sessionId });
+    }),
+    skillsList: Effect.fn("VibeAppServerClient.skillsList")(function* (input) {
+      return yield* typed("skills/list", SkillsListResult, input);
     }),
     turnStart: Effect.fn("VibeAppServerClient.turnStart")(function* (input) {
       return yield* typed("turn/start", Schema.Struct({ turn: PublicTurn }), input);
@@ -533,6 +701,11 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         expectedTurnId: input.expectedTurnId,
       });
     }),
+    sessionSubagentsInterrupt: Effect.fn("VibeAppServerClient.sessionSubagentsInterrupt")(
+      function* (input) {
+        return yield* requestRaw("session/subagents/interrupt", input);
+      },
+    ),
     sessionHistoryList: Effect.fn("VibeAppServerClient.sessionHistoryList")(function* (input) {
       const page: Record<string, unknown> = { limit: input.limit ?? 200 };
       if (input.cursor !== undefined && input.cursor !== null) page["cursor"] = input.cursor;
@@ -593,8 +766,17 @@ export const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make
         return result.checkouts ?? [];
       },
     ),
-    setupStatus: Effect.fn("VibeAppServerClient.setupStatus")(function* (sessionId) {
-      return yield* requestRaw("setup/status", sessionId === undefined ? {} : { sessionId });
+    setupStatus: Effect.fn("VibeAppServerClient.setupStatus")(function* () {
+      return yield* requestRaw("setup/status", {});
+    }),
+    setupOidcStart: Effect.fn("VibeAppServerClient.setupOidcStart")(function* () {
+      return yield* typed("setup/oidc-start", SetupOidcStartResult, {});
+    }),
+    setupOidcPoll: Effect.fn("VibeAppServerClient.setupOidcPoll")(function* (attemptId) {
+      return yield* typed("setup/oidc-poll", SetupOidcPollResult, { attemptId });
+    }),
+    setupOidcClear: Effect.fn("VibeAppServerClient.setupOidcClear")(function* () {
+      yield* requestRaw("setup/oidc-clear", {});
     }),
     providerAuthRead: Effect.fn("VibeAppServerClient.providerAuthRead")(function* (sessionId) {
       return yield* requestRaw("providerAuth/read", { sessionId });
@@ -621,8 +803,28 @@ const makeChildProcessClient = Effect.fn(
   "@t3tools/vibe-app-server/VibeAppServerClient.makeChildProcessClient",
 )(function* (handle: ChildProcessSpawner.ChildProcessHandle, options: VibeAppServerClientOptions) {
   const encoder = new TextEncoder();
+  let stderr = "";
+  let stderrCut = false;
   // Drain the child's stderr in a scoped fiber, or a chatty server can block on a full pipe.
-  yield* Effect.forkScoped(handle.stderr.pipe(Stream.runDrain));
+  const drain = yield* handle.stderr.pipe(
+    Stream.decodeText(),
+    Stream.runForEach((chunk) =>
+      Effect.sync(() => {
+        stderr += chunk;
+        stderrCut ||= stderr.length > STDERR_BUFFER_MAX_CHARS;
+        stderr = stderr.slice(-STDERR_BUFFER_MAX_CHARS);
+      }),
+    ),
+    Effect.ignore,
+    Effect.forkScoped,
+  );
+  // A cut loses the key name that marks a secret: drop the cut first line, and
+  // shorten to the tail only after redacting.
+  const stderrTail = () => {
+    const firstLineEnd = stderr.indexOf("\n");
+    const whole = !stderrCut ? stderr : firstLineEnd < 0 ? "" : stderr.slice(firstLineEnd + 1);
+    return options.redactStderr?.(whole).trim().slice(-STDERR_TAIL_MAX_CHARS);
+  };
   const stdio = Stdio.make({
     args: Effect.succeed([]),
     stdin: handle.stdout,
@@ -633,9 +835,16 @@ const makeChildProcessClient = Effect.fn(
     stderr: () => Sink.drain,
   });
   const terminationError = handle.exitCode.pipe(
+    // The exit can be seen before the last of stderr is read.
+    Effect.tap(() =>
+      Fiber.await(drain).pipe(Effect.timeoutOption("250 millis"), Effect.interruptible),
+    ),
     Effect.map(
       (code): VibeError.VibeAppServerError =>
-        new VibeError.VibeAppServerTerminatedError({ exitCode: Number(code) }),
+        new VibeError.VibeAppServerTerminatedError({
+          exitCode: Number(code),
+          stderrTail: stderrTail(),
+        }),
     ),
     Effect.catchCause((cause): Effect.Effect<VibeError.VibeAppServerError> =>
       Effect.succeed(new VibeError.VibeAppServerTerminatedError({ exitCode: null, cause })),

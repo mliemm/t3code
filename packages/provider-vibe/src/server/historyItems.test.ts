@@ -177,6 +177,16 @@ describe("vibeHistoryTurnItem", () => {
       { type: "dynamic_tool", toolName: "mcp__t3_code__t3_thread_read" },
     ],
     ["reasoning", { type: "reasoning", text: "thinking" }, { type: "reasoning", text: "thinking" }],
+    [
+      "failed compaction",
+      {
+        type: "checkpoint",
+        kind: "compaction",
+        generationStatus: "completed",
+        details: { error: { code: "invalid_compaction_summary" } },
+      },
+      { type: "compaction", status: "failed", driver: "vibe" },
+    ],
   ])("projects %s entries", (_name, entry, expected) => {
     expect(vibeHistoryTurnItem(base, entry)).toMatchObject(expected);
   });
@@ -184,6 +194,7 @@ describe("vibeHistoryTurnItem", () => {
   it("skips entries the timeline does not show", () => {
     expect(vibeHistoryTurnItem(base, { type: "callback", title: "Approve?" })).toBeUndefined();
     expect(vibeHistoryTurnItem(base, { type: "reasoning", text: "" })).toBeUndefined();
+    expect(vibeHistoryTurnItem(base, { type: "checkpoint", kind: "relocation" })).toBeUndefined();
   });
 
   it("settles only terminal effect states", () => {

@@ -94,6 +94,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Kiro](./providers-kiro.md) — Kiro CLI V3, custom agents, and permissions.
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
+- [Mistral Vibe](./providers-vibe.md) — Vibe app server, `MISTRAL_API_KEY`, local models, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
 

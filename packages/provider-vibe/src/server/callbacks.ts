@@ -51,8 +51,12 @@ export function vibeCallback(params: unknown) {
   }
   const sessionId = text(callback?.["sessionId"]) ?? text(request?.["sessionId"]);
   const turnId = text(callback?.["turnId"]);
+  const display = record(record(detail?.["effect"])?.["display"]);
+  const prompt = text(display?.["summary"]) ?? text(callback?.["title"]);
   return {
     callbackId,
+    entryId: text(callback?.["id"]) ?? callbackId,
+    ...(prompt === undefined ? {} : { prompt }),
     ...(sessionId === undefined ? {} : { sessionId }),
     ...(turnId === undefined ? {} : { turnId }),
     kind: kind === "user_input" ? ("user_input" as const) : ("permission" as const),

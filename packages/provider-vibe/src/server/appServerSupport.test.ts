@@ -70,24 +70,15 @@ describe("buildVibeEnvironment", () => {
 });
 
 describe("vibeAgentForRuntimeMode", () => {
-  it("maps T3 runtime modes onto Vibe agents", () => {
-    expect(vibeAgentForRuntimeMode("approval-required")).toEqual({
-      agent: "ask",
-      autoApprove: false,
-    });
-    expect(vibeAgentForRuntimeMode("auto-accept-edits")).toEqual({
-      agent: "accept-edits",
-      autoApprove: false,
-    });
-    expect(vibeAgentForRuntimeMode("auto")).toEqual({ agent: "accept-edits", autoApprove: false });
-    expect(vibeAgentForRuntimeMode("full-access")).toEqual({
-      agent: "accept-edits",
-      autoApprove: true,
-    });
+  it("maps T3 runtime modes onto Vibe approval policies", () => {
+    expect(vibeAgentForRuntimeMode("approval-required")).toEqual({ agent: "ask" });
+    expect(vibeAgentForRuntimeMode("auto-accept-edits")).toEqual({ agent: "accept-edits" });
+    expect(vibeAgentForRuntimeMode("auto")).toEqual({ agent: "accept-edits" });
+    expect(vibeAgentForRuntimeMode("full-access")).toEqual({ agent: "auto-approve" });
     expect(vibeAgentForRuntimeMode("approval-required", "plan")).toEqual({
       agent: "ask",
-      autoApprove: false,
-      enabledTools: ["grep", "read_file"],
+      // A goal can be completed in Plan mode too.
+      enabledTools: ["grep", "read_file", "get_goal", "update_goal"],
     });
   });
 });

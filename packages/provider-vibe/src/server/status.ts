@@ -16,6 +16,7 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import {
   buildSelectOptionDescriptor,
   buildServerProvider,
+  COMPACT_SLASH_COMMAND,
   providerModelsFromSettings,
   resolveProviderProbeTimeoutMs,
   type ServerProviderDraft,
@@ -45,6 +46,15 @@ const FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
   },
 ];
 
+const SLASH_COMMANDS = [
+  COMPACT_SLASH_COMMAND,
+  {
+    name: "goal",
+    description: "Set a goal Vibe keeps working toward until it is done",
+    input: { hint: "Objective, or pause, resume, clear" },
+  },
+];
+
 const PROBE_TIMEOUT_MS = 30_000;
 
 const encodeVibeAllowanceFingerprintKey = Schema.encodeEffect(
@@ -58,7 +68,7 @@ const encodeVibeAllowanceFingerprintKey = Schema.encodeEffect(
   ),
 );
 
-function authFromAccount(account: AccountView): ServerProviderAuth {
+export function authFromAccount(account: AccountView): ServerProviderAuth {
   switch (account.status) {
     case "ready":
       return {
@@ -135,6 +145,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
     enabled: settings.enabled,
     checkedAt,
     models,
+    slashCommands: settings.enabled ? SLASH_COMMANDS : [],
     probe: settings.enabled
       ? {
           installed: true,
@@ -189,10 +200,11 @@ export interface VibeProbeResult {
  * Probes a live `vibe-app-server`: starts an ephemeral session in `probeCwd`,
  * then reads the account (auth + budget limits) and the config (models).
  */
-const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* (
+const probeVibeAppServerOnce = Effect.fn("VibeStatus.probeVibeAppServerOnce")(function* (
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv,
   probeCwd: string,
+  entrypoint?: string,
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   // The timeout wraps the whole scoped probe, including initialize, so a stalled
@@ -203,7 +215,11 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
         settings,
         cwd: probeCwd,
         environment,
-        clientInfo: { name: "t3-code-provider-probe", version: "0.0.0" },
+        clientInfo: {
+          name: "t3-code-provider-probe",
+          version: "0.0.0",
+          ...(entrypoint !== undefined ? { entrypoint } : {}),
+        },
       },
       (client, serverInfo) =>
         Effect.gen(function* () {
@@ -285,6 +301,30 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
   );
 });
 
+/**
+ * Vibe answers `account/read` for the credential its connection resolves, and an API key
+ * shadows the stored sign-in. A Vibe Code allowance lives on the signed-in account, so an
+ * account that reports none is read again as a CLI connection, which Vibe lets use that
+ * sign-in. Without one the second probe fails and the key's answer stands.
+ */
+const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* (
+  settings: VibeSettings,
+  environment: NodeJS.ProcessEnv,
+  probeCwd: string,
+): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
+  const keyed = yield* probeVibeAppServerOnce(settings, environment, probeCwd);
+  if (keyed.usageLimits?.unavailable?.reason !== "unsupported") return keyed;
+  const signedIn = yield* probeVibeAppServerOnce(
+    settings,
+    { ...environment, VIBE_CLI_OIDC_ENABLED: "1" },
+    probeCwd,
+    "programmatic",
+  );
+  const allowance = signedIn.usageLimits;
+  if (allowance === undefined || allowance.unavailable !== undefined) return keyed;
+  return { ...keyed, usageLimits: allowance };
+});
+
 export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderStatus")(function* (
   settings: VibeSettings,
   environment: NodeJS.ProcessEnv = process.env,
@@ -314,6 +354,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
     enabled: true,
     checkedAt,
     models,
+    slashCommands: SLASH_COMMANDS,
     probe: {
       installed: probe.installed,
       version: probe.version,

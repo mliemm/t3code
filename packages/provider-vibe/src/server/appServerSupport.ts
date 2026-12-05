@@ -1,3 +1,4 @@
+import { redactProviderFailureText } from "@t3tools/provider-core/server/failure";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import {
   type ProviderInteractionMode,
@@ -20,12 +21,12 @@ import * as VibeError from "@t3tools/vibe-app-server/errors";
 export const VIBE_PROVIDER = ProviderDriverKind.make("vibe");
 export const VIBE_DEFAULT_BINARY = "vibe-app-server";
 
-const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+export const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : undefined;
 
-const str = (value: unknown): string | undefined =>
+export const str = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
 /**
  * Applies a `history/entryUpdated` patch: RFC 6902 add/replace/remove plus Vibe's non-standard
@@ -111,6 +112,9 @@ export const DEFAULT_VIBE_MODEL = "mistral-medium-3.5";
 /** Mistral Vibe's application rate-limit code, outside the JSON-RPC reserved range. */
 export const MISTRAL_VIBE_RATE_LIMITED = -31001;
 
+/** Raised when a session's recovery journal reaches Vibe's 64 MiB cap. */
+export const VIBE_STORE_CAPACITY_CODE = "HarnessStoreCapacityError";
+
 export class VibeModelUnavailableError extends Schema.TaggedError<VibeModelUnavailableError>()(
   "VibeModelUnavailableError",
   {
@@ -124,6 +128,28 @@ export class VibeModelUnavailableError extends Schema.TaggedError<VibeModelUnava
 }
 
 const isVibeRequestError = Schema.is(VibeError.VibeAppServerRequestError);
+
+/** Another process holds the session's lease (`session_busy` in `_harness_errors.py`). */
+export const isVibeSessionBusy = (cause: unknown): boolean =>
+  isVibeRequestError(cause) &&
+  cause.code === "conflict" &&
+  asRecord(cause.data)?.["harnessCode"] === "session_busy";
+
+/**
+ * Vibe's request params refuse unknown fields, so an app server older than `field` names it in the
+ * issues of an `invalid_params` error.
+ */
+export const vibeRefusesField = (cause: unknown, field: string): boolean => {
+  if (!isVibeRequestError(cause) || cause.code !== "invalid_params") return false;
+  const issues = asRecord(cause.data)?.["issues"];
+  return (
+    Array.isArray(issues) &&
+    issues.some((issue) => {
+      const path = asRecord(issue)?.["path"];
+      return Array.isArray(path) && path.includes(field);
+    })
+  );
+};
 
 /** Vibe's `config/model/write` rejection of a model the account does not offer (`_config_write.py`). */
 export const vibeModelWriteError = (model: string, cause: unknown): unknown =>
@@ -175,7 +201,7 @@ export function buildVibeEnvironment(
   };
 }
 
-/** The app server runs in the session's cwd — the thread's checkout when it owns a worktree. */
+/** The app server runs in the session's cwd: the thread's checkout when it owns a worktree. */
 export function buildVibeSpawnInput(
   settings: VibeAppServerSettings | null | undefined,
   cwd: string,
@@ -195,28 +221,28 @@ export function resolveVibeModelId(model: string | null | undefined): string {
 }
 
 /**
- * Maps T3's runtime policy to Vibe's agent (permission mode). `full-access`
- * additionally sets `autoApprove`, which bypasses tool permissions entirely.
+ * Maps T3's runtime policy to a Vibe approval policy, which Vibe also takes as an `agent`
+ * name. `auto-approve` is the one that runs every tool unasked.
  */
 export function vibeAgentForRuntimeMode(
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode = "default",
 ): {
-  readonly agent: string;
-  readonly autoApprove: boolean;
+  readonly agent: "ask" | "accept-edits" | "auto-approve";
   readonly enabledTools?: ReadonlyArray<string>;
 } {
   if (interactionMode === "plan") {
-    return { agent: "ask", autoApprove: false, enabledTools: ["grep", "read_file"] };
+    // The goal tools only move the goal, and without them a goal can never be completed.
+    return { agent: "ask", enabledTools: ["grep", "read_file", "get_goal", "update_goal"] };
   }
   switch (runtimeMode) {
     case "approval-required":
-      return { agent: "ask", autoApprove: false };
+      return { agent: "ask" };
     case "auto-accept-edits":
     case "auto":
-      return { agent: "accept-edits", autoApprove: false };
+      return { agent: "accept-edits" };
     case "full-access":
-      return { agent: "accept-edits", autoApprove: true };
+      return { agent: "auto-approve" };
   }
 }
 
@@ -235,7 +261,11 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
       readonly settings?: VibeAppServerSettings | null | undefined;
       readonly cwd: string;
       readonly environment?: NodeJS.ProcessEnv | undefined;
-      readonly clientInfo?: { readonly name: string; readonly version: string };
+      readonly clientInfo?: {
+        readonly name: string;
+        readonly version: string;
+        readonly entrypoint?: string;
+      };
     },
     use: (
       client: VibeAppServer.VibeAppServerClient["Service"],
@@ -268,12 +298,17 @@ export const withVibeAppServerClient = Effect.fn("VibeAppServerSupport.withVibeA
         ),
       );
     const client = Context.get(
-      yield* Layer.build(VibeAppServer.layerChildProcess(child)),
+      yield* Layer.build(
+        VibeAppServer.layerChildProcess(child, { redactStderr: redactProviderFailureText }),
+      ),
       VibeAppServer.VibeAppServerClient,
     );
     const init = yield* client.initialize({
       clientName: input.clientInfo?.name ?? "t3-code",
       clientVersion: input.clientInfo?.version ?? "0.0.0",
+      ...(input.clientInfo?.entrypoint !== undefined
+        ? { entrypoint: input.clientInfo.entrypoint }
+        : {}),
       // Non-interactive contexts (probe, text generation) cannot answer prompts: advertise
       // callbacks so delivery is accepted, then resolve them immediately as declined.
       capabilities: {

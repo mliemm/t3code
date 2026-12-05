@@ -1,3 +1,4 @@
+import { ProviderSetupError } from "@t3tools/contracts";
 import { VibeSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -9,7 +10,9 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { makeVibeAuth } from "./auth.ts";
 import { makeVibeTextGeneration } from "./textGeneration.ts";
+import { discoverVibeSkills } from "./skills.ts";
 import { makeVibeAdapterV2, type VibeAdapterV2Env } from "./adapter.ts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { buildInitialVibeProviderSnapshot, checkVibeProviderStatus } from "./status.ts";
@@ -85,6 +88,15 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       accentColor,
       continuationGroupKey: continuationIdentity.continuationKey,
     });
+    // The browser sign-in is the only way to store the account whose allowance Vibe reports.
+    const stampSnapshot: typeof stampIdentity = (draft) => {
+      const stamped = stampIdentity(draft);
+      return {
+        ...stamped,
+        setup: { canAuthenticate: true, canInstall: false },
+        auth: { ...stamped.auth, canLogout: true },
+      };
+    };
     const effectiveConfig = { ...config, enabled } satisfies VibeSettings;
     const stampIdentity = (snapshot: Parameters<typeof identity>[0]) =>
       identity({
@@ -140,7 +152,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
     );
 
     const checkProvider = checkVibeProviderStatus(effectiveConfig, processEnv, cwd).pipe(
-      Effect.map(stampIdentity),
+      Effect.map(stampSnapshot),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
 
@@ -151,7 +163,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
-        buildInitialVibeProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
+        buildInitialVibeProviderSnapshot(settings.provider).pipe(Effect.map(stampSnapshot)),
       checkProvider,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
@@ -176,6 +188,38 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       ),
     );
 
+    const auth = yield* makeVibeAuth({
+      instanceId,
+      settings: effectiveConfig,
+      environment: processEnv,
+      cwd,
+      onChanged: (signedIn) =>
+        snapshot.refresh.pipe(
+          Effect.flatMap((provider) =>
+            !signedIn || provider.auth.status === "authenticated"
+              ? Effect.void
+              : Effect.fail(
+                  new ProviderSetupError({
+                    instanceId,
+                    operation: "start",
+                    detail: provider.message ?? "Could not verify the Mistral sign-in. Try again.",
+                  }),
+                ),
+          ),
+        ),
+    }).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to build the Mistral Vibe sign-in.",
+            cause,
+          }),
+      ),
+    );
+
     return {
       instanceId,
       driverKind: DRIVER_KIND,
@@ -184,6 +228,31 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
       accentColor,
       enabled,
       snapshot,
+      auth,
+      snapshotForCwd: (workspaceCwd) =>
+        !effectiveConfig.enabled
+          ? snapshot.getSnapshot
+          : Effect.all([
+              snapshot.getSnapshot,
+              discoverVibeSkills(effectiveConfig, processEnv, workspaceCwd).pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                Effect.mapError(
+                  (cause) =>
+                    new ProviderDriverError({
+                      driver: DRIVER_KIND,
+                      instanceId,
+                      detail: "Failed to discover Mistral Vibe skills.",
+                      cause,
+                    }),
+                ),
+              ),
+            ]).pipe(
+              Effect.map(([machineSnapshot, skills]) => ({
+                ...machineSnapshot,
+                skills,
+                slashCommandsPending: false,
+              })),
+            ),
       orchestrationAdapter,
       textGeneration,
     } satisfies ProviderInstance;

@@ -126,6 +126,19 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
       ],
     },
   ],
+  [ProviderDriverKind.make("vibe")]: [
+    {
+      id: "thinking",
+      label: msg({ context: "model option name" })`Thinking`,
+      type: "select",
+      choices: [
+        { id: "off", label: msg({ context: "reasoning level" })`Off` },
+        { id: "low", label: msg({ context: "reasoning level" })`Low` },
+        { id: "high", label: msg({ context: "reasoning level" })`High`, isDefault: true },
+        { id: "max", label: msg({ context: "reasoning level" })`Max` },
+      ],
+    },
+  ],
 };
 
 let nextKey = 0;
