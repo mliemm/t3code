@@ -125,6 +125,35 @@ index 7d08e55f5ddf70e51ebd965803d001561bca6d71..d26a9ddd9e3496f60f44d466aab73858
            Quit
          ${else}
            Goto loop
+diff --git a/out/util/resEdit.js b/out/util/resEdit.js
+--- a/out/util/resEdit.js
++++ b/out/util/resEdit.js
+@@ -29,7 +29,24 @@ async function editWindowsResources(opts) {
+         patchManifestExecutionLevel(res, opts.requestedExecutionLevel, opts.file);
+     }
+     res.outputResource(executable);
+-    await (0, promises_1.writeFile)(opts.file, Buffer.from(executable.generate()));
++    const patchedImage = Buffer.from(executable.generate());
++    // T3 Code: the staged executable stays locked for a while after the fuse
++    // flip and the compile-cache run, so a scanner or a lingering handle can
++    // hold it; wait it out instead of failing the build.
++    for (let attempt = 1; ; attempt++) {
++        try {
++            await (0, promises_1.writeFile)(opts.file, patchedImage);
++            break;
++        }
++        catch (error) {
++            if (error != null && (error.code === "EBUSY" || error.code === "EPERM" || error.code === "EACCES") && attempt < 8) {
++                builder_util_1.log.warn({ file: opts.file, attempt }, "executable resources are locked; retrying");
++                await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 2000, 20000)));
++                continue;
++            }
++            throw error;
++        }
++    }
+ }
+ function patchManifestExecutionLevel(res, level, file) {
+     const manifestEntry = res.entries.find(e => e.type === 24 && e.id === 1);
 diff --git a/templates/nsis/installSection.nsh b/templates/nsis/installSection.nsh
 index 053772f55ca6ece52f0a34c4fa0f05c9a5f07bd2..3f603a3719be36ed3a9fb96bb2f3aacea54352ff 100644
 --- a/templates/nsis/installSection.nsh

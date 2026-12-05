@@ -530,8 +530,9 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     turn: ProviderAdapter.ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error> = () => Effect.void,
   extraAdapters: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]> = [],
+  goalDriver = "opencode",
 ) {
-  const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
+  const driver = ProviderDriverKind.make(nativeGoals === undefined ? "codex" : goalDriver);
   const cwd = yield* checkpointWorkspace(name);
   const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
   const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
@@ -3878,7 +3879,11 @@ it.effect(
     }),
 );
 
-const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoals?: boolean) {
+const goalHarness = Effect.fn("goalHarness")(function* (
+  name: string,
+  nativeGoals?: boolean,
+  goalDriver?: string,
+) {
   const harness = yield* nextTurnSelectionHarness(
     name,
     false,
@@ -3886,6 +3891,9 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
     Effect.void,
     true,
     nativeGoals,
+    undefined,
+    undefined,
+    goalDriver,
   );
   const send = (id: string, text: string, delivery: "queue" | "auto", freshContext = false) =>
     Effect.gen(function* () {
@@ -3926,13 +3934,19 @@ const goalHarness = Effect.fn("goalHarness")(function* (name: string, nativeGoal
   return { ...harness, send, read };
 });
 
-it.effect.each([undefined, false, true])(
-  "goal dispatch stops the active turn only with native support: %s",
-  (nativeGoals) =>
+it.effect.each([
+  { nativeGoals: undefined },
+  { nativeGoals: false },
+  { nativeGoals: true },
+  { nativeGoals: true, goalDriver: "vibe" },
+])(
+  "goal dispatch stops the active turn only with native support: $nativeGoals $goalDriver",
+  ({ nativeGoals, goalDriver }) =>
     Effect.gen(function* () {
       const { steered, layer, startFirstTurn, send, read } = yield* goalHarness(
         "goal-steer",
         nativeGoals,
+        goalDriver,
       );
       yield* Effect.gen(function* () {
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;

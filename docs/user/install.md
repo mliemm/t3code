@@ -90,6 +90,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 | **Kiro**         | Install [Kiro CLI](https://kiro.dev/docs/cli/) and run `kiro-cli login`.                                                 | [Kiro](./providers-kiro.md)               |
 | **Pi**           | Install [Pi](./providers-pi.md) (Node.js 22.19+) and run `pi` → `/login`.                                                | [Pi](./providers-pi.md)                   |
 | **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and run `muse login`.                                            | [Muse Code](./providers-muse.md)          |
+| **Mistral Vibe** | Install [Vibe](https://github.com/mistralai/vibe) so `vibe-app-server` is on `PATH`, then run `vibe` to sign in.         | [Mistral Vibe](./providers-vibe.md)       |
 | **fx**           | Install [fx](https://fx.sh) and run `fx login`.                                                                          | [fx](./providers-fx.md)                   |
 | **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                              | [ACP](./providers-acp.md)                 |
 
@@ -117,6 +118,7 @@ T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serv
 | Muse Code    | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
 | OpenCode     | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
 | ACP Registry | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Mistral Vibe | `T3CODE_VIBE_PROBE_TIMEOUT_MS`         |
 
 ## Next steps
 

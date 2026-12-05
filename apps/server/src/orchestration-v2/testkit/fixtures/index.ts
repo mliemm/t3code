@@ -250,6 +250,7 @@ import {
   READ_ONLY_ON_REQUEST_POLICY,
   RESTRICTED_GRANULAR_POLICY,
   type OrchestratorReplayFixture,
+  VIBE_MODEL_SELECTION,
   WORKSPACE_NEVER_POLICY,
 } from "./shared.ts";
 
@@ -795,6 +796,12 @@ export const ORCHESTRATOR_REPLAY_FIXTURES: ReadonlyArray<OrchestratorReplayFixtu
         driver: ProviderDriverKind.make("muse"),
         transcriptFile: new URL("./simple/muse_transcript.ndjson", import.meta.url),
         modelSelection: MUSE_MODEL_SELECTION,
+        assertOutput: assertSimpleOutput,
+      },
+      {
+        driver: ProviderDriverKind.make("vibe"),
+        transcriptFile: new URL("./simple/vibe_transcript.ndjson", import.meta.url),
+        modelSelection: VIBE_MODEL_SELECTION,
         assertOutput: assertSimpleOutput,
       },
     ],

@@ -53,6 +53,8 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import { VIBE_T3_INSTRUCTIONS } from "../../packages/provider-vibe/src/server/instructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
@@ -353,6 +355,8 @@ export const McpToolUseCase = Schema.Struct({
     role: Schema.Literals(["top", "delegated-child", "native-subagent"]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
+    /** The prompt carries this provider's own T3 guidance, as its adapter sends it. */
+    providerInstructions: Schema.optional(Schema.Literals(["vibe"])),
     /** The Linked environments beta is on, so T3 lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
@@ -1272,8 +1276,20 @@ export const buildMessages = (sample: Sample) => {
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
-  const prompt =
+  const contextual =
     sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
+  // The harness already carries T3's orchestration text, so only the provider's part is added.
+  const prompt =
+    testCase.setup.providerInstructions === undefined
+      ? contextual
+      : t3OrchestrationPrompt({
+          prompt: contextual,
+          hasT3Mcp: true,
+          hasDeviceTools: false,
+          orchestrationDelivered: true,
+          deviceInstructionsDelivered: true,
+          providerInstructions: VIBE_T3_INSTRUCTIONS,
+        });
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   if (testCase.prompt !== "")
     push("user", text(role === "delegated-child" ? childPrompt() : prompt));
