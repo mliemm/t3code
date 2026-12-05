@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -28,6 +29,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as VibeAdapterV2Testkit from "./Adapters/VibeAdapterV2.testkit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -36,6 +38,8 @@ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { VIBE_PROVIDER } from "@t3tools/provider-vibe/server";
 
 const driver = ProviderDriverKind.make("codex");
 const providerInstanceId = ProviderInstanceId.make("codex-restart-test");
@@ -89,6 +93,7 @@ function makeRestartAdapter(
   state: Ref.Ref<RestartAdapterState>,
   sessionCapabilities: OrchestrationV2ProviderCapabilities = pooledCapabilities,
   providerInstanceId = initialSelection.instanceId,
+  driver = ProviderDriverKind.make("codex"),
 ): ProviderAdapter.ProviderAdapterV2["Service"] {
   return {
     instanceId: providerInstanceId,
@@ -1007,18 +1012,24 @@ const accountSwitchModes = [
   "pooled",
   "separate-home",
   "active-separate-home",
+  "promote-from-vibe",
 ] as const;
 
 it.live.each(accountSwitchModes)(
-  "preserves native history only for compatible account switches (%s)",
+  "preserves native history only for compatible provider switches (%s)",
   (mode) =>
     Effect.gen(function* () {
       const name = `shared-home-${mode}`;
-      const active = mode === "active" || mode === "active-separate-home";
-      const separateHome = mode === "separate-home" || mode === "active-separate-home";
+      const promotingFromVibe = mode === "promote-from-vibe";
+      const active = mode === "active" || mode === "active-separate-home" || promotingFromVibe;
+      const separateHome =
+        mode === "separate-home" || mode === "active-separate-home" || promotingFromVibe;
       const cwd = yield* checkpointWorkspace(name);
       const threadId = ThreadId.make(`thread:${name}`);
       const targetId = ProviderInstanceId.make("codex-shadow-account");
+      const sourceId = promotingFromVibe
+        ? ProviderInstanceId.make(VIBE_PROVIDER)
+        : providerInstanceId;
       const state = yield* Ref.make<RestartAdapterState>({
         activeTurn: null,
         opened: [],
@@ -1032,8 +1043,29 @@ it.live.each(accountSwitchModes)(
       }> = [];
       const messages: string[] = [];
       const capabilities = mode === "pooled" ? pooledCapabilities : exclusiveCapabilities;
-      const adapters = [providerInstanceId, targetId].map((instanceId) => {
-        const base = makeRestartAdapter(state, capabilities, instanceId);
+      const sourceCapabilities = promotingFromVibe
+        ? yield* Effect.gen(function* () {
+            const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+            return yield* (yield* registry.get(sourceId)).getCapabilities();
+          }).pipe(
+            Effect.provide(
+              VibeAdapterV2Testkit.layer({
+                scenario: name,
+                binaryPath: "vibe-app-server",
+                spawner: NodeServices.layer,
+              }).pipe(Layer.provide(McpProviderSessions.layer)),
+            ),
+          )
+        : capabilities;
+      const adapters = [
+        makeRestartAdapter(
+          state,
+          sourceCapabilities,
+          sourceId,
+          promotingFromVibe ? VIBE_PROVIDER : driver,
+        ),
+        makeRestartAdapter(state, capabilities, targetId),
+      ].map((base) => {
         return {
           ...base,
           openSession: (input) =>
@@ -1043,7 +1075,7 @@ it.live.each(accountSwitchModes)(
                 resumeThread: (input) =>
                   Effect.gen(function* () {
                     resumes.push({
-                      instanceId,
+                      instanceId: base.instanceId,
                       nativeId: input.providerThread.nativeThreadRef?.nativeId,
                     });
                     return yield* session.resumeThread(input);
@@ -1060,13 +1092,13 @@ it.live.each(accountSwitchModes)(
       const layerRegistry = Layer.succeed(ProviderAdapterRegistry.ProviderAdapterRegistryV2, {
         get: (instanceId) =>
           Effect.succeed(adapters.find((adapter) => adapter.instanceId === instanceId)!),
-        list: () => Effect.succeed([providerInstanceId, targetId]),
+        list: () => Effect.succeed([sourceId, targetId]),
         getMetadata: (instanceId) =>
           Effect.succeed({
-            driver,
+            driver: adapters.find((adapter) => adapter.instanceId === instanceId)!.driver,
             continuationKey: separateHome ? `codex:home:/${instanceId}` : "codex:home:/shared",
             enabled: true,
-            capabilities,
+            capabilities: instanceId === sourceId ? sourceCapabilities : capabilities,
           }),
       });
       yield* Effect.gen(function* () {
@@ -1074,6 +1106,7 @@ it.live.each(accountSwitchModes)(
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const selection = {
           ...initialSelection,
+          instanceId: sourceId,
           model: active ? initialSelection.model : "complete",
         };
         yield* orchestrator.dispatch({
@@ -1102,21 +1135,37 @@ it.live.each(accountSwitchModes)(
               Stream.runDrain,
               Effect.forkScoped,
             );
+            const promote = promotingFromVibe && targetRunId !== undefined;
+            const messageId = MessageId.make(`${name}:${step}`);
             yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(`${name}:${step}`),
               threadId,
-              messageId: MessageId.make(`${name}:${step}`),
+              messageId,
               text: step,
               attachments: [],
               modelSelection,
-              dispatchMode:
-                targetRunId === undefined
+              dispatchMode: promote
+                ? { type: "queue_after_active" }
+                : targetRunId === undefined
                   ? { type: "start_immediately" }
                   : { type: "restart_active", targetRunId },
               createdBy: "user",
               creationSource: "web",
             });
+            if (promote) {
+              const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+                (run) => run.userMessageId === messageId && run.status === "queued",
+              );
+              assert.isDefined(queued);
+              yield* orchestrator.dispatch({
+                type: "queued-message.promote-to-steer",
+                commandId: CommandId.make(`${name}:${step}:promote`),
+                threadId,
+                queuedRunId: queued.id,
+                targetRunId,
+              });
+            }
             yield* worker.drain();
             yield* Fiber.join(terminal);
             yield* worker.drain();
@@ -1156,6 +1205,20 @@ it.live.each(accountSwitchModes)(
           assert.lengthOf(second.contextTransfers, 1);
           assert.isEmpty(resumes);
           assert.notEqual(messages[1], "second");
+          if (promotingFromVibe) {
+            const run = first.runs[0]!;
+            assert.equal(
+              second.runs.find((candidate) => candidate.id === run.id)?.status,
+              "completed",
+            );
+            assert.equal(
+              second.providerTurns.find((turn) => turn.runAttemptId === run.activeAttemptId)
+                ?.status,
+              "interrupted",
+            );
+            assert.equal(targetThread.providerInstanceId, targetId);
+            assert.include(messages[1], "second");
+          }
           return;
         }
         assert.equal(targetThread.id, originalThread.id);
