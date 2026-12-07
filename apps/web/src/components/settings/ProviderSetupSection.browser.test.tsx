@@ -134,6 +134,8 @@ function section(options: SectionOptions = {}) {
       enabled={options.enabled ?? true}
       readOnly={options.readOnly ?? false}
       onEnable={vi.fn()}
+      displayName="Antigravity"
+      managedRuntime
     />
   );
 }
