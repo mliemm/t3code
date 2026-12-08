@@ -55,8 +55,49 @@ trap 'rm -rf "$stage"' EXIT INT TERM
 # Sign a copy: an app already running from the destination keeps its inode and
 # picks up the new signature on its next launch.
 ditto "$source_app" "$stage/$app_name"
-codesign --force --deep --sign "$identity" "$stage/$app_name"
-codesign --verify --deep --strict "$stage/$app_name"
+
+# Re-signing drops entitlements and the hardened runtime flag unless they are
+# carried over explicitly, and a dropped entitlement is a silent permission
+# failure later.
+sign_one() {
+  target=$1
+  entitlements="$stage/entitlements.plist"
+  rm -f "$entitlements"
+  # The identity name contains spaces, so build the argument list rather than a
+  # string that would split on them.
+  set -- --force --sign "$identity"
+  if codesign -d --entitlements :- "$target" >"$entitlements" 2>/dev/null && [ -s "$entitlements" ]; then
+    set -- "$@" --entitlements "$entitlements"
+  fi
+  if codesign -dv "$target" 2>&1 | grep -q 'flags=.*runtime'; then
+    set -- "$@" --options runtime
+  fi
+  codesign "$@" "$target" >/dev/null 2>&1 || fail "codesign failed for $target"
+}
+
+# Inside out: nested code first, the bundle last. Deepest paths first, because a
+# framework that contains an app must be signed after that app. The list goes
+# through a file so the loop runs in this shell and a failure stops the install.
+find "$stage/$app_name" -mindepth 1 \
+  \( -name '*.framework' -o -name '*.app' -o -name '*.xpc' -o -name '*.bundle' -o -name '*.dylib' \) \
+  2>/dev/null |
+  awk -F/ '{print NF "\t" $0}' | sort -rn | cut -f2- >"$stage/nested.txt"
+while IFS= read -r nested; do
+  [ -n "$nested" ] || continue
+  sign_one "$nested"
+done <"$stage/nested.txt"
+sign_one "$stage/$app_name"
+rm -f "$stage/entitlements.plist" "$stage/nested.txt"
+
+codesign --verify --deep --strict "$stage/$app_name" || fail "signature does not verify after signing"
+
+# The point of signing at all: refuse to install a build whose identity will
+# change on the next rebuild.
+requirement=$(codesign -d -r- "$stage/$app_name" 2>&1 | sed -n 's/^#* *designated => //p')
+case $requirement in
+  *'certificate root = H"'*) ;;
+  *) fail "designated requirement is not certificate based: $requirement" ;;
+esac
 
 if [ -e "$dest_dir/$app_name" ]; then
   mv "$dest_dir/$app_name" "$stage/previous.app"
