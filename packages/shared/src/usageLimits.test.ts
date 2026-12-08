@@ -263,6 +263,27 @@ describe("pools", () => {
     expect(accounts[0]?.limits.windows[0]?.usedPercent).toBe(55);
   });
 
+  it.each([
+    ["Claude", "Claude 2"],
+    ["Claude 2", "Claude"],
+  ])("keeps a custom instance name over the driver's (%s, then %s)", (first, second) => {
+    const login = (displayName: string) =>
+      provider({
+        driver: claude,
+        instanceId: ProviderInstanceId.make("claude"),
+        displayName,
+        auth: { status: "authenticated", email: "same@example.com" },
+        usageLimits: { checkedAt, windows: [{ ...window, usedPercent: 10 }] },
+      });
+    const accounts = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [login(first)] } }],
+        [EnvironmentId.make("env-b"), { ...laptop, serverConfig: { providers: [login(second)] } }],
+      ]),
+    );
+    expect(accounts.map((account) => account.displayName)).toEqual(["Claude 2"]);
+  });
+
   it("merges OpenCode Go limits from machines with the same API key", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
