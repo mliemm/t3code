@@ -6,6 +6,7 @@ import {
   RunId,
   RunAttemptId,
   RuntimeRequestId,
+  type AgentFeedbackMode,
   type ChatAttachment,
   type ThreadId,
   type ProviderThreadId,
@@ -96,7 +97,7 @@ import {
   vibeGoalTurnIds,
   vibeProviderGoal,
 } from "./goals.ts";
-import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import { VIBE_T3_INSTRUCTIONS } from "./instructions.ts";
 
 // A resume needs a visible native user entry as a rewind anchor. The display annotation lets
@@ -342,8 +343,13 @@ export function vibeTurnFailure(
   // A missing status is still server-side: the stream opened and broke mid-response.
   const eventRetryable =
     eventError && !limited && (eventStatus === null || Number(eventStatus) >= 500);
+  const httpStatus = asRecord(record?.["details"])?.["httpStatus"];
   const apiErrorStatus =
-    detail !== undefined ? (VIBE_API_ERROR_STATUS.exec(detail)?.[1] ?? null) : null;
+    typeof httpStatus === "number"
+      ? String(httpStatus)
+      : detail !== undefined
+        ? (VIBE_API_ERROR_STATUS.exec(detail)?.[1] ?? null)
+        : null;
   const apiRetryable =
     apiErrorStatus !== null &&
     !limited &&
@@ -584,7 +590,17 @@ interface AdapterState {
   streamingEntries: Set<string>;
   reasoningEmittedLength: Map<string, number>;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
-  instructionsDelivered: { orchestration: boolean; device: boolean; browser: boolean };
+  instructionsDelivered: {
+    orchestration: boolean;
+    device: boolean;
+    browser: boolean;
+    runtime?: string;
+  };
+  /** Goal and resumed turns carry no feedback mode, so they reuse the last one sent. */
+  runtimeContext: {
+    readonly agentFeedback: AgentFeedbackMode;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  };
   /** Compaction entries already answered by sending the instructions again. */
   compactions: Set<string>;
   /** Maps a T3 runtime-request id to the native callback id answered via `callback/result`. */
@@ -1043,6 +1059,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       childNames: new Map(),
       shownSpawns: new Set(),
       instructionsDelivered: { orchestration: false, device: false, browser: false },
+      runtimeContext: { agentFeedback: "off", runtimePolicy: input.runtimePolicy },
       compactions: new Set(),
       pendingNotices: [],
       shownIntegrationWarnings: new Set(),
@@ -1143,7 +1160,22 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       expireGoalHold(hold).pipe(Effect.forkIn(sessionScope, { startImmediately: true }));
 
     /** The T3 instructions this app-server session has not had yet, and how to mark them had. */
-    const t3Instructions = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const t3Instructions = Effect.fnUntraced(function* (
+      threadId: ThreadId,
+      turn?: ProviderAdapter.ProviderAdapterV2TurnInput,
+    ) {
+      const runtimeContext =
+        turn === undefined
+          ? state.runtimeContext
+          : {
+              agentFeedback: turn.agentFeedback ?? state.runtimeContext.agentFeedback,
+              runtimePolicy: turn.runtimePolicy,
+            };
+      // Leave out the model, which can change between turns.
+      const providerInstructions = `${VIBE_T3_INSTRUCTIONS}\n\n${buildRuntimeInstructions({
+        harness: "Mistral Vibe",
+        ...runtimeContext,
+      })}`;
       const mcpSession = yield* mcpSessions.read(threadId);
       const hasT3Mcp = !state.planMode && mcpSession !== undefined;
       const hasDeviceTools = !state.planMode && mcpSession?.capabilities?.has("device") === true;
@@ -1156,15 +1188,18 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           orchestrationDelivered: state.instructionsDelivered.orchestration,
           deviceInstructionsDelivered: state.instructionsDelivered.device,
           browserInstructionsDelivered: state.instructionsDelivered.browser,
-          providerInstructions: `${VIBE_T3_INSTRUCTIONS}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
-          providerInstructionsDelivered: state.instructionsDelivered.orchestration,
+          providerInstructions,
+          providerInstructionsDelivered:
+            state.instructionsDelivered.runtime === providerInstructions,
         },
         delivered: Effect.sync(() => {
           if (!hasT3Mcp) return;
+          state.runtimeContext = runtimeContext;
           state.instructionsDelivered = {
             orchestration: true,
             device: state.instructionsDelivered.device || hasDeviceTools,
             browser: state.instructionsDelivered.browser || hasBrowserTools,
+            runtime: providerInstructions,
           };
         }),
       };
@@ -2230,6 +2265,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         }
         if (!isInside(resolved)) {
           return yield* outsideWorkspace();
+        }
+        // A FIFO or device would block the protocol reader.
+        const target = yield* Effect.option(fileSystem.stat(resolved));
+        if (Option.isSome(target) && target.value.type !== "File") {
+          return yield* new VibeAppServerError.VibeAppServerRequestError({
+            method,
+            code: "invalid_params",
+            detail: "path is not a regular file",
+          });
         }
         if (method === "clientTool/readTextFile") {
           const content = yield* fileSystem.readFileString(resolved).pipe(
@@ -3335,7 +3379,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         turnInput.message.attachments,
       );
       yield* writeModel(turnInput, nativeSessionId);
-      const instructions = yield* t3Instructions(turnInput.threadId);
+      const instructions = yield* t3Instructions(turnInput.threadId, turnInput);
       const promptText = t3OrchestrationPrompt({ prompt: content.text, ...instructions.owed });
       state.startingRun = runIdentity(turnInput);
       const { turn } = yield* connection.client
@@ -3353,7 +3397,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
             }),
           ),
         );
-      yield* onNotification("turn/started", { sessionId: nativeSessionId, turn });
+      // Vibe already runs the turn, so finish projecting it even if this start is interrupted.
+      yield* Effect.uninterruptible(
+        onNotification("turn/started", { sessionId: nativeSessionId, turn }),
+      );
       yield* instructions.delivered;
       // The input a transient model failure replays: Vibe binds a restart to the same
       // history entry, so the turn it starts continues the run rather than repeating it.

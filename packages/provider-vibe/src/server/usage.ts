@@ -23,6 +23,19 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
   const cursors = new Set<string>();
   let cursor: string | null = null;
   let partial = false;
+  // A session without a model pin runs Vibe's default model.
+  const defaultModel = yield* Effect.cached(
+    client.configRead().pipe(
+      Effect.map((config) => {
+        const alias = config.defaultModelAlias?.trim();
+        // Without an alias there is no default to name, and an entry without one is not it.
+        if (!alias) return undefined;
+        return config.models?.find((entry) => entry.alias === alias)?.name.trim() || alias;
+      }),
+      Effect.timeout("2 seconds"),
+      Effect.orElseSucceed(() => undefined),
+    ),
+  );
   do {
     const page: Effect.Success<ReturnType<typeof client.sessionList>> = yield* client.sessionList({
       cursor,
@@ -46,7 +59,10 @@ export const readVibeUsage = Effect.fn("VibeUsage.read")(function* (
           (yield* client
             .sessionRead({ sessionId: session.id, history: { limit: 1 }, turns: { limit: 1 } })
             .pipe(
-              Effect.map(({ state }) => state.session.model?.trim()),
+              Effect.flatMap(({ state }) => {
+                const pinned = state.session.model?.trim();
+                return pinned ? Effect.succeed(pinned) : defaultModel;
+              }),
               Effect.orElseSucceed(() => undefined),
             ));
         if (!model) partial = true;

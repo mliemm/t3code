@@ -568,10 +568,71 @@ describe("vibeTurnFailure", () => {
     expect(vibeTurnFailure({ code: "backend_error", message: "Bad request" }).retryable).not.toBe(
       true,
     );
+    const unavailable = vibeTurnFailure({
+      code: "model_stream_failed",
+      details: { httpStatus: 503 },
+    });
+    expect(unavailable.retryable).toBe(true);
+    expect(unavailable.message).toContain("HTTP 503");
   });
 });
 
 describe("Vibe adapter against an in-memory app-server", () => {
+  it.effect("sends T3's runtime block again only when the feedback mode changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const mcp = yield* McpProviderSessions.McpProviderSessions;
+        yield* mcp.set({
+          environmentId: EnvironmentId.make("local"),
+          threadId: ThreadId.make("vibe-thread"),
+          providerSessionId: "session",
+          providerInstanceId: ProviderInstanceId.make("vibe"),
+          endpoint: "http://127.0.0.1/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: false,
+        });
+        const vibe = yield* openFakeVibe();
+        const turn = Effect.fnUntraced(function* (ordinal: number, agentFeedback?: "off" | "auto") {
+          const input = yield* turnInput(vibe, ordinal);
+          yield* vibe.runtime.startTurn({
+            ...input,
+            ...(agentFeedback === undefined ? {} : { agentFeedback }),
+          });
+          const sent = JSON.stringify(yield* vibe.takeRequest("turn/start"));
+          yield* vibe.notify("turn/completed", {
+            turn: { id: `turn-${ordinal}`, status: "completed" },
+          });
+          yield* eventsUntil(vibe, (event) => event.type === "turn.terminal");
+          return sent.includes("through the Mistral Vibe harness");
+        });
+
+        expect(yield* turn(1)).toBe(true);
+        // No mode named: the last one sent still stands.
+        expect(yield* turn(2)).toBe(false);
+        expect(yield* turn(3, "auto")).toBe(true);
+        expect(yield* turn(4)).toBe(false);
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
+  it.effect("refuses a client file write whose target is not a regular file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const vibe = yield* openFakeVibe();
+        yield* vibe.send({
+          jsonrpc: "2.0",
+          id: 100,
+          method: "clientTool/writeTextFile",
+          params: { sessionId: "native-session", path: ".", content: "x" },
+        });
+        expect(yield* Queue.take(vibe.responses)).toMatchObject({
+          id: 100,
+          error: { message: "path is not a regular file" },
+        });
+      }).pipe(Effect.provide(layerTest)),
+    ),
+  );
+
   it.effect("opens sessions that can hold goals, unless prompts were scheduled in one", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1575,15 +1636,29 @@ describe("Vibe adapter against an in-memory app-server", () => {
                 params["cursor"] === null
                   ? { items: [session], nextCursor: "older" }
                   : {
-                      items: [session, { ...session, id: "older", updatedAt: 500 }],
+                      items: [
+                        session,
+                        { ...session, id: "unpinned", updatedAt: 1500 },
+                        { ...session, id: "older", updatedAt: 500 },
+                      ],
                       nextCursor: "outside-window",
                     },
             };
           }
           if (method === "session/read") {
-            expect(params["sessionId"]).toBe("latest");
+            const id = params["sessionId"];
+            expect(["latest", "unpinned"]).toContain(id);
+            const model = id === "latest" ? "mistral-large-4-0-3" : undefined;
+            return { result: { state: { session: { id, model } } } };
+          }
+          if (method === "config/read") {
             return {
-              result: { state: { session: { id: "latest", model: "mistral-large-4-0-3" } } },
+              result: {
+                config: {
+                  defaultModelAlias: "medium",
+                  models: [{ alias: "medium", name: "mistral-medium-3.5" }],
+                },
+              },
             };
           }
           return undefined;
@@ -1602,7 +1677,47 @@ describe("Vibe adapter against an in-memory app-server", () => {
             timestampMs: 2000,
             totals: { uncachedInputTokens: 30, cachedInputTokens: 90, outputTokens: 15 },
           },
+          { sessionId: "unpinned", model: "mistral-medium-3.5" },
         ]);
+      }),
+    ),
+  );
+
+  it.effect("leaves an unpinned session's model unknown when Vibe names no default", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { spawner } = yield* fakeVibeProcess((method, params) => {
+          if (method === "session/list") {
+            return {
+              result: {
+                items: [
+                  {
+                    id: "unpinned",
+                    updatedAt: 2000,
+                    tokenUsage: { inputTokens: 10, outputTokens: 5 },
+                  },
+                ],
+                nextCursor: null,
+              },
+            };
+          }
+          if (method === "session/read") {
+            return {
+              result: { state: { session: { id: params["sessionId"], model: undefined } } },
+            };
+          }
+          if (method === "config/read") {
+            // No default alias, and a model entry without one is not the default either.
+            return { result: { config: { models: [{ name: "mistral-medium-3.5" }] } } };
+          }
+          return undefined;
+        });
+        const { records, partial } = yield* withVibeAppServerClient(
+          { cwd: process.cwd() },
+          (client) => readVibeUsage(client, 1000),
+        ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+        expect(partial).toBe(true);
+        expect(records).toMatchObject([{ sessionId: "unpinned", model: "vibe-unknown" }]);
       }),
     ),
   );
