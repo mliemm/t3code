@@ -28,7 +28,8 @@ it.effect("finds Vibe immediately after uv installs it on PATH", () =>
       SecureRandom.layerWebCrypto,
       NodeServices.layer,
       Layer.succeed(HostProcess.Environment, { PATH: directory }),
-      Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({
+      Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, {
+        ...ChildProcessSpawner.make(() => Effect.die("The installer only reads exit codes")),
         exitCode: () =>
           writeExecutable("vibe-app-server").pipe(
             Effect.as(ChildProcessSpawner.ExitCode(0)),

@@ -584,7 +584,7 @@ interface AdapterState {
   streamingEntries: Set<string>;
   reasoningEmittedLength: Map<string, number>;
   /** T3 instructions ride on the prompt, so send each block once per app-server session. */
-  instructionsDelivered: { orchestration: boolean; device: boolean };
+  instructionsDelivered: { orchestration: boolean; device: boolean; browser: boolean };
   /** Compaction entries already answered by sending the instructions again. */
   compactions: Set<string>;
   /** Maps a T3 runtime-request id to the native callback id answered via `callback/result`. */
@@ -1042,7 +1042,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       subagents: new Map(),
       childNames: new Map(),
       shownSpawns: new Set(),
-      instructionsDelivered: { orchestration: false, device: false },
+      instructionsDelivered: { orchestration: false, device: false, browser: false },
       compactions: new Set(),
       pendingNotices: [],
       shownIntegrationWarnings: new Set(),
@@ -1054,7 +1054,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     const noteCompaction = (entryId: string, entry: Record<string, unknown>) => {
       if (!vibeContextCompacted(entry) || state.compactions.has(entryId)) return;
       state.compactions.add(entryId);
-      state.instructionsDelivered = { orchestration: false, device: false };
+      state.instructionsDelivered = { orchestration: false, device: false, browser: false };
     };
 
     const updateThread = Effect.fnUntraced(function* (
@@ -1147,12 +1147,15 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       const mcpSession = yield* mcpSessions.read(threadId);
       const hasT3Mcp = !state.planMode && mcpSession !== undefined;
       const hasDeviceTools = !state.planMode && mcpSession?.capabilities?.has("device") === true;
+      const hasBrowserTools = !state.planMode && mcpSession?.capabilities?.has("preview") === true;
       return {
         owed: {
           hasT3Mcp,
           hasDeviceTools,
+          hasBrowserTools,
           orchestrationDelivered: state.instructionsDelivered.orchestration,
           deviceInstructionsDelivered: state.instructionsDelivered.device,
+          browserInstructionsDelivered: state.instructionsDelivered.browser,
           providerInstructions: `${VIBE_T3_INSTRUCTIONS}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
           providerInstructionsDelivered: state.instructionsDelivered.orchestration,
         },
@@ -1161,6 +1164,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           state.instructionsDelivered = {
             orchestration: true,
             device: state.instructionsDelivered.device || hasDeviceTools,
+            browser: state.instructionsDelivered.browser || hasBrowserTools,
           };
         }),
       };
@@ -2982,8 +2986,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         state.adoptingThread = adoption.notifications;
         const before = connection;
         return ensureNativeThread(ensureInput, adoption).pipe(
-          Effect.onExit((exit) => {
-            if (Exit.isSuccess(exit)) return Effect.void;
+          Effect.onError(() => {
             return Effect.gen(function* () {
               // The old process took its subagents with it, and no open will restore them.
               if (connection !== before) yield* endActiveSubagents();
@@ -3344,12 +3347,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         })
         .pipe(
           Effect.mapError(protocolError),
-          Effect.onExit((exit) =>
-            Exit.isFailure(exit)
-              ? Effect.sync(() => {
-                  state.startingRun = undefined;
-                })
-              : Effect.void,
+          Effect.onError(() =>
+            Effect.sync(() => {
+              state.startingRun = undefined;
+            }),
           ),
         );
       yield* onNotification("turn/started", { sessionId: nativeSessionId, turn });
@@ -4008,7 +4009,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           rewind !== undefined &&
           (nextInput >= 0 || retainedHistory.some(vibeContextCompacted))
         ) {
-          state.instructionsDelivered = { orchestration: false, device: false };
+          state.instructionsDelivered = { orchestration: false, device: false, browser: false };
         }
         if (nativeSessionId === sessionIdOf()) {
           const retainedIds = retainedTurnIds(

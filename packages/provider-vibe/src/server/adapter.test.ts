@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ChatAttachmentId,
@@ -42,7 +43,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -63,7 +63,6 @@ const encodeOpenSessionError = Schema.encodeUnknownEffect(
 );
 
 const layerTest = Layer.mergeAll(
-  SecureRandom.layerWebCrypto,
   NodeServices.layer,
   IdAllocator.layer,
   McpProviderSessions.layer,
@@ -73,7 +72,7 @@ const layerTest = Layer.mergeAll(
     HttpClient.make(() => Effect.die("The Vibe adapter tests make no HTTP requests.")),
   ),
   TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
-);
+).pipe(Layer.provideMerge(NodeCrypto.layerSecureRandom));
 
 type FakeReply = (
   | { readonly result: unknown }
@@ -4882,7 +4881,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
         expect(yield* vibe.takeRequest("skills/list")).toEqual({ sessionId: "native-session" });
         expect(yield* vibe.takeRequest("turn/start")).toMatchObject({
           message: [
-            { type: "text", text: "/deploy now, then $review. Not $internal, $HOME or $25" },
+            { type: "text", text: "/deploy now, then /review. Not $internal, $HOME or $25" },
           ],
         });
         const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");

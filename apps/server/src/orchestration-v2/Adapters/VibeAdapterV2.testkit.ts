@@ -402,9 +402,8 @@ export function layer<E, R>(input: {
       Layer.mergeAll(
         TestProviderHost.layer().pipe(Layer.provide(NodeServices.layer)),
         NodeServices.layer,
-        NodeCrypto.layer,
         IdAllocator.layer,
-      ),
+      ).pipe(Layer.provideMerge(NodeCrypto.layer)),
     ),
   );
 }
