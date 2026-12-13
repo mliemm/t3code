@@ -58,6 +58,10 @@ attached=1
 
 [ -d "$mount_point/$app_name" ] || fail "no $app_name inside $dmg"
 
+# Without the Clerk key every remote environment stays on "reconnecting".
+grep -qaE 'pk_(live|test)_[A-Za-z0-9]{10,}' "$mount_point/$app_name/Contents/Resources/app.asar" ||
+  fail "$dmg has no Clerk key: build it from a checkout with .env"
+
 # install-local-macos.sh signs inside out, verifies the signature, refuses a
 # cdhash requirement, and swaps the bundle in with a rename.
 "$repo_root/scripts/install-local-macos.sh" "$mount_point/$app_name" ||
