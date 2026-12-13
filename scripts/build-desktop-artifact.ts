@@ -207,6 +207,15 @@ const getDefaultArch = Effect.fn("getDefaultArch")(function* (platform: typeof B
   return yield* getDefaultBuildArch(platform, config);
 });
 
+export class MissingCloudConfigError extends Schema.TaggedError<MissingCloudConfigError>()(
+  "MissingCloudConfigError",
+  {},
+) {
+  override get message(): string {
+    return "T3CODE_CLERK_PUBLISHABLE_KEY and T3CODE_RELAY_URL are required. Copy .env from a checkout that has it, or take the values from .env.example.";
+  }
+}
+
 export class MacPasskeySigningConfigurationResolutionError extends Schema.TaggedError<MacPasskeySigningConfigurationResolutionError>()(
   "MacPasskeySigningConfigurationResolutionError",
   {
@@ -4428,7 +4437,17 @@ const buildDesktopArtifactCli = Command.make("build-desktop-artifact", {
   ),
 }).pipe(
   Command.withDescription("Build a desktop artifact for T3 Code."),
-  Command.withHandler((input) => Effect.flatMap(resolveBuildOptions(input), buildDesktopArtifact)),
+  Command.withHandler((input) =>
+    Effect.gen(function* () {
+      // Without these the app builds, then every remote environment stays on
+      // "reconnecting". A fresh clone or worktree has no .env.
+      const env = loadRepoEnv();
+      if (!env.T3CODE_CLERK_PUBLISHABLE_KEY || !env.T3CODE_RELAY_URL) {
+        return yield* new MissingCloudConfigError();
+      }
+      yield* buildDesktopArtifact(yield* resolveBuildOptions(input));
+    }),
+  ),
 );
 
 const cliRuntimeLayer = Layer.mergeAll(Logger.layer([Logger.consolePretty()]), NodeServices.layer);

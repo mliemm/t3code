@@ -67,7 +67,15 @@ hdiutil detach "$mount_point" -quiet >/dev/null 2>&1 || :
 attached=0
 
 if [ "${T3CODE_NO_RELAUNCH:-0}" != 1 ]; then
-  open "$dest_dir/$app_name" || fail "installed, but could not relaunch"
+  # `open` only activates a running instance, which keeps the old bundle live.
+  # Detached in its own session: quitting T3 ends a script that T3 started.
+  nohup perl -e 'use POSIX; setsid; exec @ARGV' env -i HOME="$HOME" PATH=/usr/bin:/bin sh -c '
+    running() { ps -axo comm= | grep -qxF "$1/Contents/MacOS/T3 Code (Nightly)"; }
+    if running "$1"; then osascript -e "quit app \"$1\""; fi
+    i=0
+    while running "$1" && [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done
+    open "$1"
+  ' relaunch "$dest_dir/$app_name" >/dev/null 2>&1 &
 fi
 
 printf 'installed %s from %s\n' "$dest_dir/$app_name" "$(basename "$dmg")"
