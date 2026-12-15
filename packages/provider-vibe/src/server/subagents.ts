@@ -84,7 +84,7 @@ export function vibeSubagentEvents(input: {
   readonly derive: IdAllocator.IdAllocatorV2["Service"]["derive"];
   readonly providerInstanceId: ProviderInstanceId;
   readonly now: DateTime.Utc;
-}): ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event> {
+}): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
   const { subagent, derive, providerInstanceId, now } = input;
   const { run, status, completedAt } = subagent;
   const identity = `subagent:${subagent.sessionId}:${run.runId}`;

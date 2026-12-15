@@ -218,14 +218,14 @@ const turnInput = Effect.fnUntraced(function* (
   vibe: {
     readonly threadId: ThreadId;
     readonly providerThread: OrchestrationV2ProviderThread;
-    readonly modelSelection: ProviderAdapter.ProviderAdapterV2TurnInput["modelSelection"];
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly modelSelection: ProviderAdapter.ProviderAdapterTurnInput["modelSelection"];
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   },
   ordinal: number,
 ) {
   const { threadId, providerThread, modelSelection, runtimePolicy } = vibe;
   const now = yield* DateTime.now;
-  const input: ProviderAdapter.ProviderAdapterV2TurnInput = {
+  const input: ProviderAdapter.ProviderAdapterTurnInput = {
     threadId,
     providerThread,
     modelSelection,
@@ -278,7 +278,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const instanceId = ProviderInstanceId.make("vibe");
   const threadId = ThreadId.make("vibe-thread");
   const modelSelection = { instanceId, model: "mistral-large" };
-  const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: "full-access",
     interactionMode: "default",
     cwd: null,
@@ -296,7 +296,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     modelSelection,
     runtimePolicy,
   });
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
   yield* runtime.events.pipe(
     Stream.runForEach((event) => Queue.offer(events, event)),
     Effect.forkScoped({ startImmediately: true }),
@@ -305,12 +305,12 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const providerThread =
     existingProviderThread ??
     (yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy }));
-  const takeEvent = <T extends ProviderAdapter.ProviderAdapterV2Event["type"]>(type: T) =>
+  const takeEvent = <T extends ProviderAdapter.ProviderAdapterEvent["type"]>(type: T) =>
     Effect.gen(function* () {
       while (true) {
         const event = yield* Queue.take(events);
         if (event.type === type)
-          return event as Extract<ProviderAdapter.ProviderAdapterV2Event, { type: T }>;
+          return event as Extract<ProviderAdapter.ProviderAdapterEvent, { type: T }>;
       }
     });
   const notify = (method: string, params: Record<string, unknown>) =>
@@ -393,9 +393,9 @@ const spawnSubagent = Effect.fnUntraced(function* (vibe: FakeVibe) {
 /** Every event up to and including the first that matches. */
 const eventsUntil = Effect.fnUntraced(function* (
   vibe: FakeVibe,
-  done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+  done: (event: ProviderAdapter.ProviderAdapterEvent) => boolean,
 ) {
-  const seen: ProviderAdapter.ProviderAdapterV2Event[] = [];
+  const seen: ProviderAdapter.ProviderAdapterEvent[] = [];
   while (true) {
     const event = yield* vibe.takeNextEvent;
     seen.push(event);
@@ -403,12 +403,12 @@ const eventsUntil = Effect.fnUntraced(function* (
   }
 });
 
-const subagentCard = (status: string) => (event: ProviderAdapter.ProviderAdapterV2Event) =>
+const subagentCard = (status: string) => (event: ProviderAdapter.ProviderAdapterEvent) =>
   event.type === "turn_item.updated" &&
   event.turnItem.type === "subagent" &&
   event.turnItem.status === status;
 
-const turnItems = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+const turnItems = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
   events.flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []));
 
 const millis = (value: DateTime.Utc | null) =>
@@ -1214,7 +1214,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           yield* vibe.runtime.startTurn(yield* goalInput(vibe, ordinal, text));
           return yield* eventsUntil(vibe, (event) => event.type === "turn.terminal");
         });
-        const replies = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        const replies = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
           events.flatMap((event) => (event.type === "message.updated" ? [event.message.text] : []));
 
         expect(replies(yield* run(1, "/goal"))).toEqual(["No goal is set."]);
@@ -3500,7 +3500,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
           },
         });
         yield* vibe.runtime.startTurn(yield* turnInput(vibe, 5));
-        const next: ProviderAdapter.ProviderAdapterV2Event[] = [];
+        const next: ProviderAdapter.ProviderAdapterEvent[] = [];
         while (next.at(-1)?.type !== "provider_turn.updated") next.push(yield* vibe.takeNextEvent);
         expect(next.map((event) => event.type)).not.toContain("turn_item.updated");
         expect(JSON.stringify(yield* vibe.takeRequest("turn/start"))).toContain(
@@ -4803,7 +4803,7 @@ describe("Vibe adapter against an in-memory app-server", () => {
             threadId: ThreadId.make("vibe-thread"),
             providerSessionId: ProviderSessionId.make("session"),
             modelSelection,
-            runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
               runtimeMode: "full-access",
               interactionMode: "default",
               cwd: null,

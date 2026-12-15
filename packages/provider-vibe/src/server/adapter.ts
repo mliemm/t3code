@@ -400,7 +400,7 @@ interface RetryRow {
   readonly itemId?: TurnItemId;
 }
 
-const runIdentity = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput): RunIdentity => ({
+const runIdentity = (turnInput: ProviderAdapter.ProviderAdapterTurnInput): RunIdentity => ({
   runId: turnInput.runId,
   runAttemptId: turnInput.attemptId,
   rootNodeId: turnInput.rootNodeId,
@@ -599,7 +599,7 @@ interface AdapterState {
   /** Goal and resumed turns carry no feedback mode, so they reuse the last one sent. */
   runtimeContext: {
     readonly agentFeedback: AgentFeedbackMode;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   };
   /** Compaction entries already answered by sending the instructions again. */
   compactions: Set<string>;
@@ -634,7 +634,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
 
   const openSessionInner = Effect.fnUntraced(function* (
-    input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
+    input: ProviderAdapter.ProviderAdapterOpenSessionInput,
   ) {
     const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
     const spawn = buildVibeSpawnInput(
@@ -686,8 +686,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       return client;
     });
 
-    const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-    const emit = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+    const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+    const emit = (event: ProviderAdapter.ProviderAdapterEvent) =>
       Effect.asVoid(PubSub.publish(events, event));
 
     /** Execution nodes group a run's items in the UI; each history item owns one. */
@@ -1162,7 +1162,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     /** The T3 instructions this app-server session has not had yet, and how to mark them had. */
     const t3Instructions = Effect.fnUntraced(function* (
       threadId: ThreadId,
-      turn?: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turn?: ProviderAdapter.ProviderAdapterTurnInput,
     ) {
       const runtimeContext =
         turn === undefined
@@ -2614,7 +2614,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       Effect.succeed(cause._tag === "VibeAppServerRequestError" ? cause.detail : cause.message);
 
     const ensureNativeThread = Effect.fn("VibeAdapterV2.ensureThread")(function* (
-      ensureInput: ProviderAdapter.ProviderAdapterV2EnsureThreadInput,
+      ensureInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
       adoption: ThreadAdoption,
     ) {
       const planMode = ensureInput.runtimePolicy.interactionMode === "plan";
@@ -3022,7 +3022,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       Effect.ignoreCause({ log: true }),
     );
 
-    const adoptThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["ensureThread"] = (
+    const adoptThread: ProviderAdapter.ProviderAdapterSessionRuntime["ensureThread"] = (
       ensureInput,
     ) =>
       Effect.suspend(() => {
@@ -3062,7 +3062,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         );
       });
 
-    const ensureThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["ensureThread"] = (
+    const ensureThread: ProviderAdapter.ProviderAdapterSessionRuntime["ensureThread"] = (
       ensureInput,
     ) =>
       turnInputLock
@@ -3078,7 +3078,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           ),
         );
 
-    const resumeThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["resumeThread"] = (
+    const resumeThread: ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"] = (
       resumeInput,
     ) =>
       turnInputLock
@@ -3167,7 +3167,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
 
     /** The native session a new turn runs in, attached and with nothing else running. */
     const idleSessionFor = Effect.fnUntraced(function* (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
     ) {
       if (
         connection.attachedSessionId === undefined ||
@@ -3202,10 +3202,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       return nativeSessionId;
     });
 
-    const turnStartError = (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-      cause: unknown,
-    ) =>
+    const turnStartError = (turnInput: ProviderAdapter.ProviderAdapterTurnInput, cause: unknown) =>
       new ProviderAdapter.ProviderAdapterTurnStartError({
         driver: VIBE_PROVIDER,
         threadId: turnInput.threadId,
@@ -3215,7 +3212,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       });
 
     const writeModel = Effect.fnUntraced(function* (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       nativeSessionId: string,
     ) {
       const modelAlias = resolveVibeModelId(turnInput.modelSelection.model);
@@ -3356,7 +3353,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     /** Both ways to open a turn take turns at the session and report a start failure. */
     const openingTurn = <A, E, R>(
       effect: Effect.Effect<A, E, R>,
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
     ) =>
       effect.pipe(
         turnInputLock.withPermits(1),
@@ -3365,7 +3362,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         ),
       );
 
-    const startTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"] = Effect.fn(
+    const startTurn: ProviderAdapter.ProviderAdapterSessionRuntime["startTurn"] = Effect.fn(
       "VibeAdapterV2.startTurn",
     )(function* (turnInput) {
       const goalCommand = parseGoalCommand(turnInput.message);
@@ -3422,7 +3419,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
 
     /** Opens a provider turn for a command T3 runs itself, which Vibe has no turn for. */
     const beginLocalTurn = Effect.fnUntraced(function* (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       nativeTurnId: string,
       extra: { readonly interruptCompaction?: Effect.Effect<void> } = {},
     ) {
@@ -3455,7 +3452,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
 
     /** `/goal` goes to Vibe's `goal/*` calls, never to the model as a prompt. */
     const runGoalCommand = Effect.fnUntraced(function* (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
       command: OrchestrationV2GoalCommand,
     ) {
       const sessionId = yield* idleSessionFor(turnInput);
@@ -3544,7 +3541,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
     });
 
     const compactThread = Effect.fn("VibeAdapterV2.compactThread")(function* (
-      turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+      turnInput: ProviderAdapter.ProviderAdapterTurnInput,
     ) {
       const nativeSessionId = yield* idleSessionFor(turnInput);
       yield* writeModel(turnInput, nativeSessionId);
@@ -3631,7 +3628,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
     }, openingTurn);
 
-    const steerTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["steerTurn"] = Effect.fn(
+    const steerTurn: ProviderAdapter.ProviderAdapterSessionRuntime["steerTurn"] = Effect.fn(
       "VibeAdapterV2.steerTurn",
     )(function* (steerInput) {
       const nativeSessionId = sessionIdOf();
@@ -3680,17 +3677,88 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
     });
 
-    const interruptTurn: ProviderAdapter.ProviderAdapterV2SessionRuntime["interruptTurn"] =
-      Effect.fn("VibeAdapterV2.interruptTurn")(function* (interruptInput) {
-        const nativeSessionId = sessionIdOf();
-        if (!nativeSessionId) {
-          return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
-            driver: VIBE_PROVIDER,
-          });
+    const interruptTurn: ProviderAdapter.ProviderAdapterSessionRuntime["interruptTurn"] = Effect.fn(
+      "VibeAdapterV2.interruptTurn",
+    )(function* (interruptInput) {
+      const nativeSessionId = sessionIdOf();
+      if (!nativeSessionId) {
+        return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+          driver: VIBE_PROVIDER,
+        });
+      }
+      let activeTurn = state.activeTurn;
+      if (!activeTurn) {
+        // Stop on a finished turn is for the subagents it left running.
+        if (hasActiveSubagents()) {
+          yield* Effect.mapError(
+            interruptSubagents(connection.client, nativeSessionId),
+            protocolError,
+          );
         }
-        let activeTurn = state.activeTurn;
-        if (!activeTurn) {
-          // Stop on a finished turn is for the subagents it left running.
+        return;
+      }
+      if (!isRunTurn(activeTurn, interruptInput.providerTurnId)) {
+        if (interruptInput.requestRuntimeRestart) return;
+        return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: VIBE_PROVIDER,
+          detail: "The Vibe turn to stop is no longer active.",
+        });
+      }
+      const restart = activeTurn.adapterRetry;
+      if (restart !== undefined && restart.phase !== "started") {
+        // The failed turn is gone. A restart still waiting never runs; one already
+        // sending starts a turn this interrupt stops once it lands.
+        restart.interrupted = true;
+        if (restart.phase === "waiting") {
+          const row = activeTurn.retry;
+          state.activeTurn = undefined;
+          if (state.thread !== undefined) {
+            const providerThreadId = state.thread.id;
+            yield* updateThread({ status: "idle" });
+            if (row !== undefined) yield* emitRetry(activeTurn, row, "interrupted");
+            if (hasActiveSubagents())
+              yield* interruptSubagents(connection.client, nativeSessionId).pipe(
+                Effect.ignoreCause({ log: true }),
+                Effect.forkIn(sessionScope),
+              );
+            yield* emit({
+              type: "turn.terminal",
+              driver: VIBE_PROVIDER,
+              providerThreadId,
+              providerTurnId: activeTurn.providerTurn.id,
+              runOrdinal: activeTurn.runOrdinal,
+              status: "interrupted",
+              failure: null,
+              threadDisposition: "reusable",
+            });
+          }
+          return;
+        }
+        yield* Deferred.await(restart.settled!);
+        const restarted = state.activeTurn;
+        if (restarted === undefined || restarted.adapterRetry?.phase !== "started") {
+          // The restart failed and settled the run on its own.
+          return;
+        }
+        activeTurn = restarted;
+      }
+      if (activeTurn.interruptCompaction) {
+        // Vibe has no call that stops a compaction, but a stopped process abandons it.
+        yield* turnInputLock.withPermits(1)(
+          Effect.andThen(activeTurn.interruptCompaction, replaceConnection()),
+        );
+        yield* endActiveSubagents();
+        return;
+      }
+      const pausing = activeTurn.hold !== undefined || goalActive();
+      if (pausing) {
+        // Pausing is what keeps the next turn from starting, so it comes first: Vibe may
+        // already have ended this one.
+        yield* pauseGoal();
+        // What Vibe sent ahead of its reply is handled by now, a turn's end included.
+        const paused = state.activeTurn;
+        if (!paused || paused.hold) {
+          if (paused?.hold) yield* settleGoalHold(paused.hold, "interrupted");
           if (hasActiveSubagents()) {
             yield* Effect.mapError(
               interruptSubagents(connection.client, nativeSessionId),
@@ -3699,97 +3767,27 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
           }
           return;
         }
-        if (!isRunTurn(activeTurn, interruptInput.providerTurnId)) {
-          if (interruptInput.requestRuntimeRestart) return;
-          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-            driver: VIBE_PROVIDER,
-            detail: "The Vibe turn to stop is no longer active.",
-          });
-        }
-        const restart = activeTurn.adapterRetry;
-        if (restart !== undefined && restart.phase !== "started") {
-          // The failed turn is gone. A restart still waiting never runs; one already
-          // sending starts a turn this interrupt stops once it lands.
-          restart.interrupted = true;
-          if (restart.phase === "waiting") {
-            const row = activeTurn.retry;
-            state.activeTurn = undefined;
-            if (state.thread !== undefined) {
-              const providerThreadId = state.thread.id;
-              yield* updateThread({ status: "idle" });
-              if (row !== undefined) yield* emitRetry(activeTurn, row, "interrupted");
-              if (hasActiveSubagents())
-                yield* interruptSubagents(connection.client, nativeSessionId).pipe(
-                  Effect.ignoreCause({ log: true }),
-                  Effect.forkIn(sessionScope),
-                );
-              yield* emit({
-                type: "turn.terminal",
-                driver: VIBE_PROVIDER,
-                providerThreadId,
-                providerTurnId: activeTurn.providerTurn.id,
-                runOrdinal: activeTurn.runOrdinal,
-                status: "interrupted",
-                failure: null,
-                threadDisposition: "reusable",
-              });
-            }
-            return;
-          }
-          yield* Deferred.await(restart.settled!);
-          const restarted = state.activeTurn;
-          if (restarted === undefined || restarted.adapterRetry?.phase !== "started") {
-            // The restart failed and settled the run on its own.
-            return;
-          }
-          activeTurn = restarted;
-        }
-        if (activeTurn.interruptCompaction) {
-          // Vibe has no call that stops a compaction, but a stopped process abandons it.
-          yield* turnInputLock.withPermits(1)(
-            Effect.andThen(activeTurn.interruptCompaction, replaceConnection()),
-          );
-          yield* endActiveSubagents();
-          return;
-        }
-        const pausing = activeTurn.hold !== undefined || goalActive();
-        if (pausing) {
-          // Pausing is what keeps the next turn from starting, so it comes first: Vibe may
-          // already have ended this one.
-          yield* pauseGoal();
-          // What Vibe sent ahead of its reply is handled by now, a turn's end included.
-          const paused = state.activeTurn;
-          if (!paused || paused.hold) {
-            if (paused?.hold) yield* settleGoalHold(paused.hold, "interrupted");
-            if (hasActiveSubagents()) {
-              yield* Effect.mapError(
-                interruptSubagents(connection.client, nativeSessionId),
-                protocolError,
-              );
-            }
-            return;
-          }
-        }
-        yield* connection.client
-          .turnInterrupt({
-            sessionId: nativeSessionId,
-            expectedTurnId: activeTurn.nativeTurnId,
-          })
-          .pipe(
-            // The turn ended on its own, and with the goal paused nothing follows it. Its
-            // end reads as completed, so its subagents are stopped here.
-            Effect.catchIf(
-              (cause) => pausing && isVibeTurnGone(cause),
-              () =>
-                hasActiveSubagents()
-                  ? interruptSubagents(connection.client, nativeSessionId)
-                  : Effect.void,
-            ),
-            Effect.mapError(protocolError),
-          );
-      });
+      }
+      yield* connection.client
+        .turnInterrupt({
+          sessionId: nativeSessionId,
+          expectedTurnId: activeTurn.nativeTurnId,
+        })
+        .pipe(
+          // The turn ended on its own, and with the goal paused nothing follows it. Its
+          // end reads as completed, so its subagents are stopped here.
+          Effect.catchIf(
+            (cause) => pausing && isVibeTurnGone(cause),
+            () =>
+              hasActiveSubagents()
+                ? interruptSubagents(connection.client, nativeSessionId)
+                : Effect.void,
+          ),
+          Effect.mapError(protocolError),
+        );
+    });
 
-    const respondToRuntimeRequest: ProviderAdapter.ProviderAdapterV2SessionRuntime["respondToRuntimeRequest"] =
+    const respondToRuntimeRequest: ProviderAdapter.ProviderAdapterSessionRuntime["respondToRuntimeRequest"] =
       Effect.fn("VibeAdapterV2.respondToRuntimeRequest")(function* (responseInput) {
         const nativeSessionId = sessionIdOf();
         if (!nativeSessionId) {
@@ -3920,11 +3918,11 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         providerThread,
         messages,
         runtimeRequests: [],
-      } satisfies ProviderAdapter.ProviderAdapterV2ThreadSnapshot;
+      } satisfies ProviderAdapter.ProviderAdapterThreadSnapshot;
     });
 
     const readThreadSnapshot = Effect.fn("VibeAdapterV2.readThreadSnapshot")(function* (
-      snapshotInput: ProviderAdapter.ProviderAdapterV2ReadThreadSnapshotInput,
+      snapshotInput: ProviderAdapter.ProviderAdapterReadThreadSnapshotInput,
     ) {
       const nativeSessionId = snapshotInput.providerThread.nativeThreadRef?.nativeId;
       if (!nativeSessionId) {
@@ -3937,7 +3935,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       return yield* buildThreadSnapshot(snapshotInput.providerThread, historyEntries);
     });
 
-    const rollbackThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["rollbackThread"] =
+    const rollbackThread: ProviderAdapter.ProviderAdapterSessionRuntime["rollbackThread"] =
       Effect.fn("VibeAdapterV2.rollbackThread")(function* (rollbackInput) {
         const nativeSessionId = rollbackInput.providerThread.nativeThreadRef?.nativeId;
         if (!nativeSessionId) {
@@ -4092,7 +4090,7 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
         return yield* buildThreadSnapshot(rollbackInput.providerThread, retainedHistory);
       }, turnInputLock.withPermits(1));
 
-    const forkThread: ProviderAdapter.ProviderAdapterV2SessionRuntime["forkThread"] = Effect.fn(
+    const forkThread: ProviderAdapter.ProviderAdapterSessionRuntime["forkThread"] = Effect.fn(
       "VibeAdapterV2.forkThread",
     )(function* (forkInput) {
       const forkError = (cause?: unknown) =>
@@ -4208,10 +4206,10 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       readThreadSnapshot,
       rollbackThread,
       forkThread,
-    } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
   });
 
-  return ProviderAdapter.ProviderAdapterV2.of({
+  return ProviderAdapter.ProviderAdapter.of({
     instanceId: options.instanceId,
     driver: VIBE_PROVIDER,
     getCapabilities: Effect.fn("VibeAdapterV2.getCapabilities")(function () {
@@ -4247,14 +4245,9 @@ export type VibeAdapterV2Env =
   | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost;
 
-const decodeVibeAdapterSettings = Schema.decodeSync(VibeSettings);
-
 /** Builds the adapter alone, so replay fixtures can drive it without the driver's snapshot probe. */
 export const VibeAdapterV2Driver: ProviderAdapterDriver<VibeSettings, VibeAdapterV2Env> = {
-  driverKind: VIBE_PROVIDER,
-  configSchema: VibeSettings,
-  defaultConfig: (): VibeSettings => decodeVibeAdapterSettings({}),
-  create: Effect.fn("VibeAdapterV2Driver.create")(
+  create: Effect.fn("VibeAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<VibeSettings>) {
       return yield* makeVibeAdapterV2({
         instanceId: input.instanceId,

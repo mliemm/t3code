@@ -21,8 +21,9 @@ import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProviderAdapterDriverCreateError } from "@t3tools/provider-core/server/adapterDriver";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
-import type { OrchestratorV2ProviderReplayHarness } from "../testkit/ProviderReplayHarness.ts";
+import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
 import { VIBE_PROVIDER, VibeAdapterV2Driver } from "@t3tools/provider-vibe/server";
+import { VibeSettings } from "@t3tools/provider-vibe/settings";
 
 export const VIBE_JSONRPC_REPLAY_PROTOCOL = "vibe.jsonrpc-stdio";
 /** Matches any value, including one the recorder could not know in advance. */
@@ -379,6 +380,8 @@ function makeVibeReplaySpawner(
   );
 }
 
+const DEFAULT_VIBE_SETTINGS = Schema.decodeSync(VibeSettings)({});
+
 export function layer<E, R>(input: {
   readonly scenario: string;
   readonly spawner: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner, E, R>;
@@ -392,7 +395,7 @@ export function layer<E, R>(input: {
       displayName: undefined,
       enabled: true,
       config: {
-        ...VibeAdapterV2Driver.defaultConfig(),
+        ...DEFAULT_VIBE_SETTINGS,
         binaryPath: input.binaryPath,
       },
     }).pipe(Effect.map((adapter) => [adapter])),
