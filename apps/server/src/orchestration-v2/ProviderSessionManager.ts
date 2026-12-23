@@ -2693,6 +2693,19 @@ export const layerWithOptions = (
           }),
         );
 
+      const endLoad = (providerSessionId: ProviderSessionId, loadKey: string) =>
+        withActivityError(
+          providerSessionId,
+          Ref.update(sessions, (current) => {
+            const key = sessionKey(providerSessionId);
+            const entry = current.get(key);
+            if (entry === undefined || !entry.busyTurns.has(loadKey)) return current;
+            const busyTurns = new Set(entry.busyTurns);
+            busyTurns.delete(loadKey);
+            return new Map(current).set(key, { ...entry, busyTurns });
+          }).pipe(Effect.andThen(scheduleIdleReleaseInternal(providerSessionId))),
+        );
+
       const hasBusyTurn = (entry: LiveSessionEntry, providerThreadId: ProviderThreadId) => {
         const prefix = busyTurnPrefix(providerThreadId);
         for (const turnKey of entry.busyTurns) {
@@ -3164,6 +3177,21 @@ export const layerWithOptions = (
               modelFamily: normalizeModelMetricLabel(model),
             },
           });
+        // Loading a long native thread can outlast the idle timeout, so it counts as busy.
+        const busyWhileLoading = <A, E, R>(load: Effect.Effect<A, E, R>) =>
+          Effect.acquireUseRelease(
+            Ref.getAndUpdate(nextSubscriberId, (value) => value + 1).pipe(
+              Effect.map((id) => `load:${id}`),
+              Effect.tap((loadKey) =>
+                observeActivity(
+                  providerSessionId,
+                  markBusy(providerSessionId, loadKey, runtime).pipe(Effect.asVoid),
+                ),
+              ),
+            ),
+            () => load,
+            (loadKey) => observeActivity(providerSessionId, endLoad(providerSessionId, loadKey)),
+          );
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
@@ -3262,7 +3290,7 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.ensureThread(input)),
+              Effect.andThen(busyWhileLoading(runtime.ensureThread(input))),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
@@ -3279,7 +3307,7 @@ export const layerWithOptions = (
           resumeThread: (input) => {
             const threadId = input.threadId ?? input.providerThread.appThreadId;
             if (threadId === null || threadId === undefined) {
-              return runtime.resumeThread(input);
+              return busyWhileLoading(runtime.resumeThread(input));
             }
             const providerThreadKey = providerThreadLoadKey({
               runtime,
@@ -3310,18 +3338,20 @@ export const layerWithOptions = (
               Effect.flatMap((loaded) =>
                 loaded
                   ? Effect.succeed(input.providerThread)
-                  : Effect.gen(function* () {
-                      const loadedAt = yield* DateTime.now;
-                      const resumed = yield* runtime.resumeThread(input);
-                      const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
-                      if (entry?.runtime === runtime) {
-                        yield* settleLeftoverSubagents(runtime, threadId, resumed, loadedAt).pipe(
-                          Effect.ignore({ log: true }),
-                          Effect.forkIn(entry.scope),
-                        );
-                      }
-                      return resumed;
-                    }),
+                  : busyWhileLoading(
+                      Effect.gen(function* () {
+                        const loadedAt = yield* DateTime.now;
+                        const resumed = yield* runtime.resumeThread(input);
+                        const entry = (yield* Ref.get(sessions)).get(sessionKey(providerSessionId));
+                        if (entry?.runtime === runtime) {
+                          yield* settleLeftoverSubagents(runtime, threadId, resumed, loadedAt).pipe(
+                            Effect.ignore({ log: true }),
+                            Effect.forkIn(entry.scope),
+                          );
+                        }
+                        return resumed;
+                      }),
+                    ),
               ),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
@@ -3350,7 +3380,7 @@ export const layerWithOptions = (
                 providerInstanceId: runtime.instanceId,
               }),
             ).pipe(
-              Effect.andThen(runtime.forkThread(input)),
+              Effect.andThen(busyWhileLoading(runtime.forkThread(input))),
               Effect.tap((providerThread) =>
                 markProviderThreadLoaded({
                   providerSessionId,
