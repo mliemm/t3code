@@ -1,8 +1,5 @@
-import {
-  ProviderSetupError,
-  type ProviderAuthMethod,
-  type ProviderInstanceId,
-} from "@t3tools/contracts";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderSetupError, type ProviderAuthMethod } from "@t3tools/contracts/providerSetup";
 import type { VibeAppServerClient } from "@t3tools/vibe-app-server/client";
 import * as Effect from "effect/Effect";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { OrchestrationV2UserInputQuestion } from "@t3tools/contracts";
+import { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
 import * as Schema from "effect/Schema";
 import { vibeCallback, vibeQuestionResult } from "./callbacks.ts";
 

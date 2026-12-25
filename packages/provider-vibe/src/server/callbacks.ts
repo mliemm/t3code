@@ -1,8 +1,5 @@
-import type {
-  OrchestrationV2UserInputQuestion,
-  ProviderUserInputAnswers,
-} from "@t3tools/contracts";
-
+import type { OrchestrationV2UserInputQuestion } from "@t3tools/contracts/orchestrationV2";
+import type { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 const record = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)

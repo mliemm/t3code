@@ -1,7 +1,10 @@
-import { pipe } from "effect/Function";
+import * as Function from "effect/Function";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type { ProviderReplayEntry, ProviderReplayTranscript } from "@t3tools/contracts";
+import type {
+  ProviderReplayEntry,
+  ProviderReplayTranscript,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -10,8 +13,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
-import { ChildProcessSpawner } from "effect/process";
+import * as TestClock from "effect/testing/TestClock";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
   makeVibeRecordingSpawner,
@@ -75,7 +78,7 @@ function normalizeEntries(input: {
       .replaceAll(input.workspace, "<workspace>")
       .replaceAll(home.length > 1 ? home : "\0", "~")
       .replace(ISO_TIMESTAMP_PATTERN, (iso) =>
-        pipe(
+        Function.pipe(
           DateTime.makeUnsafe(iso),
           DateTime.toEpochMillis,
           shiftTime,

@@ -2,8 +2,7 @@ import type {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2WebSearchResult,
-} from "@t3tools/contracts";
-
+} from "@t3tools/contracts/orchestrationV2";
 import { VIBE_PROVIDER } from "./appServerSupport.ts";
 
 type HistoryItemBase = Omit<

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts";
+import { ProviderThreadId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";

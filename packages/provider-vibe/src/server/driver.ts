@@ -1,4 +1,4 @@
-import { ProviderSetupError } from "@t3tools/contracts";
+import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import { VibeSettings } from "../settings.ts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";

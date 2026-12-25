@@ -1,4 +1,4 @@
-import type { ServerProviderSkill } from "@t3tools/contracts";
+import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import type { VibeSkill } from "@t3tools/vibe-app-server/client";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";

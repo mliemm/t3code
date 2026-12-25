@@ -1,10 +1,7 @@
 import { redactProviderFailureText } from "@t3tools/provider-core/server/failure";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
-import {
-  type ProviderInteractionMode,
-  ProviderDriverKind,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { VibeSettings } from "../settings.ts";
 import { vibeQuestionResult } from "./callbacks.ts";
 import * as Context from "effect/Context";

@@ -3,20 +3,21 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
-  type ModelSelection,
-  type OrchestrationV2ProviderCapabilities,
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ProviderSession,
-  type OrchestrationV2ProviderThread,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   type RunId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ProviderSession,
+  OrchestrationV2ProviderThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -596,6 +597,8 @@ it.live.each(["pooled", "exclusive"] as const)(
             Effect.forkScoped,
           );
         // What t3_worktree_handoff dispatches while the calling turn is still running.
+        const beforeBind = yield* orchestrator.getThreadProjection(threadId);
+        const resumeRunId = beforeBind.runs[0]!.id;
         const bound = yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make("command:workspace-handoff:rebind"),
@@ -604,7 +607,7 @@ it.live.each(["pooled", "exclusive"] as const)(
           worktreePath: handoffCwd,
           continuation: {
             messageId: MessageId.make("message:workspace-handoff:continuation"),
-            text: "continue in the worktree",
+            resumeRunId,
           },
         });
         // The detach can settle the run at once, so its follow-up must exist in the same commit.
@@ -637,10 +640,10 @@ it.live.each(["pooled", "exclusive"] as const)(
         "an intentional workspace handoff must not project an interrupt result or a failure",
       );
       if (mode === "exclusive") {
-        // regression: #39410 the handoff's tool call stayed running after its session closed.
+        // regression: #39410 / #63423 a successful handoff tool call finishes as completed.
         assert.equal(
           projection.turnItems.find((item) => item.id === handoffToolId)?.status,
-          "interrupted",
+          "completed",
         );
       }
       assert.deepEqual(

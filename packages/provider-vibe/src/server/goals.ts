@@ -1,4 +1,4 @@
-import { OrchestrationV2ProviderGoal } from "@t3tools/contracts";
+import { OrchestrationV2ProviderGoal } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

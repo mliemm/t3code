@@ -1,13 +1,15 @@
-import {
-  type ModelSelection,
-  type NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Subagent,
-  type ProviderInstanceId,
-  type ProviderThreadId,
-  type ProviderTurnId,
-  type RunId,
-} from "@t3tools/contracts";
+import type {
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Subagent,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {

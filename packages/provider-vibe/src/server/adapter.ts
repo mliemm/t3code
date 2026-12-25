@@ -1,17 +1,17 @@
 import {
   NodeId,
-  OrchestrationV2ProviderGoal,
-  parseGoalCommand,
-  ProviderInstanceId,
   RunId,
   RunAttemptId,
   RuntimeRequestId,
-  type AgentFeedbackMode,
-  type ChatAttachment,
   type ThreadId,
   type ProviderThreadId,
   type ProviderTurnId,
   type TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import {
+  OrchestrationV2ProviderGoal,
+  parseGoalCommand,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2GoalCommand,
   type OrchestrationV2ExecutionNode,
@@ -23,7 +23,9 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import { refuseVibeCallback, vibeCallback, vibeQuestionResult } from "./callbacks.ts";
 import { VibeSettings } from "../settings.ts";
 import * as Context from "effect/Context";
