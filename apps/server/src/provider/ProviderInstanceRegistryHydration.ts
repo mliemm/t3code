@@ -129,6 +129,45 @@ const seedDevReplayInstance = Effect.fn("ProviderInstanceRegistryHydration.seedD
   },
 );
 
+const DEV_VIBE_REPLAY_INSTANCE_ID = ProviderInstanceId.make("vibeReplay");
+
+/**
+ * The same free agent for the Vibe driver, which spawns its binary with no arguments. Windows
+ * cannot run a shebang script, so that host keeps the ACP replay agent alone.
+ */
+const seedDevVibeReplayInstance = Effect.fn(
+  "ProviderInstanceRegistryHydration.seedDevVibeReplayInstance",
+)(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  if (config.devUrl === undefined) return;
+  if (yield* HostProcess.isWindows) return;
+  const path = yield* Path.Path;
+  const agentPath = yield* path.fromFileUrl(
+    new URL("../../scripts/dev-vibe-replay-agent.ts", import.meta.url),
+  );
+  if (!(yield* (yield* FileSystem.FileSystem).exists(agentPath))) return;
+  const serverSettings = yield* Settings.ServerSettingsService;
+  const existing = (yield* serverSettings.getSettings).providerInstances[
+    DEV_VIBE_REPLAY_INSTANCE_ID
+  ];
+  const existingConfig = existing?.config as Record<string, unknown> | undefined;
+  // Rewritten only when stale: the checkout path can move.
+  if (existingConfig?.binaryPath === agentPath) return;
+  // Keeps user edits, such as turning the provider off. Vibe's driver starts disabled.
+  const instance: ProviderInstanceConfig = {
+    displayName: "Replay Vibe (dev)",
+    enabled: true,
+    ...existing,
+    driver: ProviderDriverKind.make("vibe"),
+    config: { ...existingConfig, binaryPath: agentPath },
+  };
+  yield* serverSettings.updateProviderInstance({
+    operation: "upsert",
+    instanceId: DEV_VIBE_REPLAY_INSTANCE_ID,
+    instance,
+  });
+});
+
 // A label is display-only, so only kind and config can change what a vault returns.
 const vaultConfigs = (settings: ServerSettings) =>
   Object.entries(settings.secretProviders).map(([id, { kind, config }]) => [id, kind, config]);
@@ -183,6 +222,9 @@ export const layer: Layer.Layer<
     const serverSettings = yield* Settings.ServerSettingsService;
     yield* seedDevReplayInstance().pipe(
       Effect.catchCause((cause) => Effect.logWarning("Dev replay agent unavailable", cause)),
+    );
+    yield* seedDevVibeReplayInstance().pipe(
+      Effect.catchCause((cause) => Effect.logWarning("Dev Vibe replay agent unavailable", cause)),
     );
     // Subscribe before the seed read so saves during registry construction are queued.
     const settingsChanges = yield* serverSettings.subscribeChanges;
