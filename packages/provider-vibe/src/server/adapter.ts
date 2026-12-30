@@ -3477,7 +3477,19 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
     planSelectionTransition: Effect.fn("VibeAdapter.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
-    openSession,
+    // A handshake that never answers fails here, so callers see the session, not the transport.
+    openSession: Effect.fn("VibeAdapter.openSessionError")((openInput) =>
+      openSession(openInput).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver: VIBE_PROVIDER,
+              providerSessionId: openInput.providerSessionId,
+              cause,
+            }),
+        ),
+      ),
+    ),
   });
 });
 
