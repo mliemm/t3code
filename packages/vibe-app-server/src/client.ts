@@ -168,6 +168,17 @@ const ConfigEffective = Schema.Struct({
       }),
     ),
   ),
+  /** Per-tool rules. A tool can carry a permission that skips the session's ask policy. */
+  tools: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        permission: Schema.optionalKey(Schema.String),
+        allowlist: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+        allowlist_extra: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+      }),
+    ),
+  ),
 });
 const ConfigEffectiveReadResult = Schema.Struct({ config: ConfigEffective });
 
@@ -314,6 +325,12 @@ const make = Effect.fn("@t3tools/vibe-app-server/VibeAppServerClient.make")(func
       Effect.map(
         typed("config/effective/read", ConfigEffectiveReadResult, { sessionId }),
         ({ config }) => config,
+      ),
+    /** Re-reads the config files. Vibe also refetches remote catalogs and restarts MCP discovery. */
+    configReload: (sessionId: string) =>
+      // Vibe can spend 30 seconds on its remote connectors before it answers.
+      Effect.asVoid(
+        request("config/reload", { sessionId }).pipe(Effect.timeoutOption("60 seconds")),
       ),
     mcpRead: (sessionId: string) =>
       Effect.map(typed("mcp/read", McpReadResult, { sessionId }), ({ mcp }) => mcp),

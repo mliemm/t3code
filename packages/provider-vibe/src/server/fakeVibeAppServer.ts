@@ -90,6 +90,9 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
                 result = { state: { session: { id: "native-session", cwd: agentConfig?.cwd } } };
               }
               if (method === "session/history/list") result = { items: [] };
+              // No tool rule by default, so a mode check passes unless a test sets one.
+              if (method === "config/effective/read") result = { config: { tools: {} } };
+              if (method === "config/reload") result = { status: "applied" };
               if (method === "turn/start") {
                 result = {
                   turn: {

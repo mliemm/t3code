@@ -182,7 +182,9 @@ export const resolveVibeInstanceEnvironment: typeof mergeProviderInstanceEnviron
     })),
     Object.fromEntries(
       Object.entries(hostEnvironment)
-        .filter(([name]) => name.toUpperCase() !== "MISTRAL_API_KEY")
+        // A key or home inherited from the server would override the instance's own login and
+        // settings, so only the instance's variables reach Vibe.
+        .filter(([name]) => !/^(?:MISTRAL_API_KEY$|VIBE_)/iu.test(name))
         .map(([name, value]) => [vibeModelEnvironmentVariableKey(name), value]),
     ),
   ).pipe(Effect.flatMap((merged) => withVendorCliInstallPath(merged)));

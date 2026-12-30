@@ -18,6 +18,8 @@ import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failu
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
@@ -59,14 +61,20 @@ const callbackCall = (id: number, params: Record<string, unknown>) => ({
 });
 
 /** Opens an adapter session against an in-memory vibe-app-server speaking line-delimited JSON-RPC. */
-const openFakeVibe = Effect.fn("openFakeVibe")(function* (reply?: FakeReplier) {
+const openFakeVibe = Effect.fn("openFakeVibe")(function* (
+  reply?: FakeReplier,
+  options: {
+    readonly environment?: NodeJS.ProcessEnv;
+    readonly runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"];
+  } = {},
+) {
   const { spawner, send, responses, seenRequests, takeRequest } =
     yield* makeFakeVibeAppServer(reply);
   const instanceId = ProviderInstanceId.make("vibe");
   const threadId = ThreadId.make("vibe-thread");
   const modelSelection = { instanceId, model: "mistral-large" };
   const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
-    runtimeMode: "full-access",
+    runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: "default",
     cwd: null,
   });
@@ -75,7 +83,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (reply?: FakeReplier) {
     refreshLimits: Effect.undefined,
     instanceId,
     settings: decodeSettings({}),
-    environment: {},
+    environment: options.environment ?? {},
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
   const runtime = yield* adapter.openSession({
@@ -378,6 +386,84 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       });
       overruled = false;
       yield* vibe.runtime.resumeThread({ providerThread, runtimePolicy });
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a tool rule skips approvals",
+      tools: { bash: { permission: "always" } },
+      reason: "tools.bash.permission",
+    },
+    {
+      name: "an allowlist rule covers the whole disk",
+      tools: { bash: { allowlist: ["*"] } },
+      reason: "tools.bash.allowlist",
+    },
+    {
+      name: "an extra allowlist rule covers the whole disk",
+      tools: { edit: { allowlist_extra: ["*.md"] } },
+      reason: "tools.edit.allowlist_extra",
+    },
+  ])("refuses a mode when $name", ({ tools, reason }) =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "config/effective/read" ? { result: { config: { tools } } } : undefined,
+      );
+      const runtimePolicy = { ...vibe.runtimePolicy, runtimeMode: "approval-required" as const };
+      expect(
+        yield* Effect.flip(
+          vibe.runtime.resumeThread({ providerThread: vibe.providerThread, runtimePolicy }),
+        ),
+      ).toMatchObject({
+        _tag: "ProviderAdapterThreadInUseError",
+        detail: expect.stringContaining(reason),
+      });
+    }),
+  );
+
+  it.effect("runs a turn when every tool rule is bounded", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "config/effective/read"
+          ? {
+              result: {
+                config: {
+                  tools: {
+                    bash: { allowlist: ["ls /tmp", "[[ -f x ]]"] },
+                    edit: { allowlist: ["/home/me/project/docs/*"] },
+                    web_fetch: { allowlist: ["*"] },
+                  },
+                },
+              },
+            }
+          : undefined,
+      );
+      const runtimePolicy = { ...vibe.runtimePolicy, runtimeMode: "approval-required" as const };
+      yield* vibe.runtime.resumeThread({ providerThread: vibe.providerThread, runtimePolicy });
+      yield* vibe.runtime.startTurn({ ...vibe.turnInput(1), runtimePolicy });
+      expect(yield* vibe.takeRequest("turn/start")).toBeDefined();
+    }),
+  );
+
+  it.effect("reloads Vibe's settings only after an edit", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      yield* fs.writeFileString(path.join(home, "config.toml"), "rules");
+      const vibe = yield* openFakeVibe(undefined, {
+        environment: { VIBE_HOME: home },
+        runtimeMode: "approval-required",
+      });
+      yield* vibe.runtime.startTurn(vibe.turnInput(1));
+      expect(vibe.seenRequests.map((request) => request.method)).not.toContain("config/reload");
+      yield* vibe.notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
+      yield* vibe.takeEvent("turn.terminal");
+      // Vibe applies edited tool rules at once but keeps reporting the ones it loaded.
+      yield* fs.writeFileString(path.join(home, "config.toml"), "rules-edited");
+      yield* vibe.runtime.startTurn(vibe.turnInput(2));
+      expect(vibe.seenRequests.map((request) => request.method)).toContain("config/reload");
     }),
   );
 

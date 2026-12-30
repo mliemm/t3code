@@ -53,6 +53,7 @@ import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/sel
 import {
   applyVibeHistoryPatch,
   VIBE_PROVIDER,
+  VibeModeUnavailableError,
   readVibeImageAttachments,
   vibePermissionProblem,
   spawnVibeAppServer,
@@ -61,6 +62,8 @@ import {
   vibeAgentForRuntimeMode,
   vibeModelPickError,
 } from "./appServerSupport.ts";
+import { unsafeToolRule } from "./toolRules.ts";
+import { readVibeSettings } from "./settingsFiles.ts";
 import {
   completeGoalControlTurn,
   describeVibeGoal,
@@ -180,6 +183,11 @@ interface VibeConnection {
   unreconciledSessionId: string | undefined;
   /** The user's tools this process started with; undefined once the next turn has to reopen it. */
   toolsFingerprint: string | undefined;
+  /**
+   * The settings files Vibe loaded, as they read when it loaded them. Undefined until a load
+   * finishes, and again when an edit makes it unclear which ones Vibe read.
+   */
+  loadedSettings: string | undefined;
 }
 
 const readSession = (client: VibeClient, input: Parameters<VibeClient["sessionRead"]>[0]) =>
@@ -190,6 +198,23 @@ const answerWithin =
   (duration: Duration.Input) =>
   <A, E, R>(request: Effect.Effect<A, E, R>) =>
     request.pipe(Effect.timeoutOption(duration), Effect.orElseSucceed(Option.none<A>));
+
+/**
+ * Why Vibe's tool rules would skip approvals in this mode, if they would. Vibe applies them
+ * before the session's ask policy, so the policy alone proves nothing.
+ */
+const toolRuleProblem = (
+  tools: Parameters<typeof unsafeToolRule>[0],
+  agent: ReturnType<typeof vibeAgentForRuntimeMode>,
+) => {
+  if (agent.autoApprove) return undefined;
+  const unsafe = unsafeToolRule(tools, agent.agent);
+  return unsafe === undefined
+    ? undefined
+    : new VibeModeUnavailableError({
+        detail: `Your Vibe settings would skip approvals in this access mode. Check ${unsafe} in Vibe, then send the message again.`,
+      });
+};
 
 interface AdoptionEvent {
   readonly replay: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
@@ -257,6 +282,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
 
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
 
@@ -1566,6 +1592,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         attachedSessionId: undefined,
         unreconciledSessionId: undefined,
         toolsFingerprint,
+        loadedSettings: undefined,
       };
       openConnections.add(connection);
       yield* Scope.addFinalizer(
@@ -1619,6 +1646,52 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       return connection;
     });
     let connection: VibeConnection = yield* openConnection();
+
+    /** The settings files Vibe reads for this thread, as they are now. */
+    const readSettings = (cwd: string | null | undefined) =>
+      readVibeSettings(options.environment, cwd ?? host.paths.cwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+
+    /**
+     * Remembers the settings Vibe loads, unless an edit makes it unclear which ones it read.
+     * Vibe applies edited tool rules at once but keeps reporting the ones it loaded.
+     */
+    const trackSettings = Effect.fn("trackSettings")(function* <A, E, R>(
+      cwd: string | null | undefined,
+      load: Effect.Effect<A, E, R>,
+    ) {
+      connection.loadedSettings = undefined;
+      const before = yield* readSettings(cwd);
+      const result = yield* load;
+      if ((yield* readSettings(cwd)) === before) connection.loadedSettings = before;
+      return result;
+    });
+
+    /**
+     * Reloads Vibe's settings when the files changed since it loaded them. A reload also
+     * refetches remote catalogs and restarts MCP discovery, so it is too slow for every message.
+     */
+    const syncSettings = Effect.fnUntraced(function* (
+      cwd: string | null | undefined,
+      mode: RuntimeMode,
+    ) {
+      // Full access asks for no prompts, so a stale rule cannot skip one.
+      if (mode === "full-access") return;
+      const sessionId = connection.attachedSessionId;
+      if (sessionId === undefined) return;
+      if ((yield* readSettings(cwd)) === connection.loadedSettings) return;
+      yield* trackSettings(
+        cwd,
+        connection.client.configReload(sessionId).pipe(Effect.mapError(protocolError)),
+      );
+      if (connection.loadedSettings === undefined) {
+        return yield* adapterError(
+          "Your Vibe settings changed while they were loading. Send the message again.",
+        );
+      }
+    });
 
     const retireConnection = Effect.fn("VibeAdapter.retireConnection")(function* (
       retiring: typeof connection,
@@ -1964,7 +2037,20 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         .pipe(answerWithin("5 seconds"));
       const problem = vibePermissionProblem(agent, Option.getOrUndefined(response));
       if (problem) return yield* keepsNativeThread(ensureInput, problem);
+      // A tool rule can bypass the session's ask policy, so read the rules Vibe applies.
+      const rules =
+        agent.autoApprove || problem !== undefined
+          ? undefined
+          : toolRuleProblem(
+              (yield* attached.client
+                .configEffectiveRead(nativeThreadId)
+                .pipe(Effect.mapError(protocolError))).tools,
+              agent,
+            );
+      if (rules) return yield* keepsNativeThread(ensureInput, rules);
       attached.runtimeMode = ensureInput.runtimePolicy.runtimeMode;
+      // The settings Vibe just loaded, so a later edit is the only reason to reload them.
+      attached.loadedSettings = yield* readSettings(ensureInput.runtimePolicy.cwd);
       const reportedCwd = started.state.session.cwd;
       const nativeCheckout =
         reportedCwd == null ? checkout : yield* Effect.option(fileSystem.realPath(reportedCwd));
@@ -2212,7 +2298,16 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             approvalPolicy: agent.autoApprove ? "auto-approve" : agent.agent,
           })
           .pipe(answerWithin("5 seconds"));
-        const problem = vibePermissionProblem(agent, Option.getOrUndefined(response));
+        const problem =
+          vibePermissionProblem(agent, Option.getOrUndefined(response)) ??
+          (agent.autoApprove
+            ? undefined
+            : toolRuleProblem(
+                (yield* connection.client
+                  .configEffectiveRead(sessionId)
+                  .pipe(Effect.mapError(protocolError))).tools,
+                agent,
+              ));
         const previous = connection.runtimeMode ?? "full-access";
         connection.runtimeMode = runtimeMode;
         if (!problem) return;
@@ -2421,6 +2516,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       if (nativeSessionId === undefined) {
         return yield* adapterError("No Mistral Vibe session owns this thread.");
       }
+      yield* syncSettings(turnInput.runtimePolicy.cwd, turnInput.runtimePolicy.runtimeMode);
       /** Vibe has not taken the prompt, so the same message can be sent again. */
       const refused = (cause: unknown) =>
         new ProviderAdapter.ProviderAdapterTurnStartError({
