@@ -13,7 +13,9 @@ const decodeMessage = Schema.decodeSync(
 
 type FakeReply =
   | { readonly result: unknown }
-  | { readonly error: { readonly code: string; readonly message: string } };
+  | { readonly error: { readonly code: string; readonly message: string } }
+  /** Leaves the request unanswered, as a server that never got to it would. */
+  | { readonly hang: true };
 
 /** Answers a request; undefined leaves it to the fake's own defaults. */
 export type FakeReplier = (
@@ -74,6 +76,7 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
               yield* Queue.offer(requests, { method, params });
               const custom = reply(method, params);
               if (custom !== undefined) {
+                if ("hang" in custom) continue;
                 yield* sendToProcess({ id: message["id"], ...custom });
                 continue;
               }
@@ -128,6 +131,8 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
   return {
     spawner,
     send: (message: object) => Effect.suspend(() => Queue.offer(processes.at(-1)!, frame(message))),
+    /** Ends the newest process's stdout, as a transport that dies mid-turn would. */
+    endStdout: Effect.suspend(() => Queue.end(processes.at(-1)!)),
     responses,
     seenRequests,
     takeRequest,
