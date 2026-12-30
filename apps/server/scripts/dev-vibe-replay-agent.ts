@@ -72,7 +72,11 @@ function runAgent() {
   ): Record<string, unknown> | undefined => {
     switch (method) {
       case "initialize":
-        return { serverInfo: { name: "vibe-app-server", version: "3.2.9" } };
+        return {
+          serverInfo: { name: "vibe-app-server", version: "3.2.9" },
+          // Vibe 3.2 reports protocol 1, which is what unlocks native fork.
+          protocolVersion: 1,
+        };
       case "runtime/read": {
         const bypassToolPermissions = agentConfig.autoApprove === true;
         return {
