@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -31,6 +32,7 @@ describeStatus("Vibe provider status", (it) => {
                     displayName: "Test Reasoner",
                     thinking: "xhigh",
                     thinkingLevels: ["low", "medium", "high", "xhigh"],
+                    maxContextLength: 1_048_576,
                   },
                   { name: "plain", alias: "plain" },
                 ],
@@ -43,10 +45,14 @@ describeStatus("Vibe provider status", (it) => {
           return { result: { approvalPolicies: [{ name: "ask" }, { name: "smart-approve" }] } };
         return undefined;
       });
+      const windows = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
       const snapshot = yield* checkVibeProviderStatus(
         decodeSettings({ enabled: true }),
         {},
         process.cwd(),
+        undefined,
+        undefined,
+        windows,
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
       expect(snapshot.status).toBe("ready");
       expect(snapshot.version).toBe("3.2.9");
@@ -62,6 +68,9 @@ describeStatus("Vibe provider status", (it) => {
       // Only a model that advertises thinking levels gets the picker.
       expect(snapshot.models[1]?.capabilities?.optionDescriptors ?? []).toEqual([]);
       expect(snapshot.models[0]?.capabilities?.optionDescriptors).toHaveLength(1);
+      // The adapter answers a model's window before its first turn from this map.
+      expect(Ref.getUnsafe(windows).get("test-model")).toBe(1_048_576);
+      expect(Ref.getUnsafe(windows).has("plain")).toBe(false);
     }),
   );
   it.effect("reports an unauthorized account and keeps the three modes", () =>

@@ -108,6 +108,17 @@ function buildVibeCapabilities(model: {
   });
 }
 
+/** The context window each model advertises, keyed by the slug the picker uses. */
+function vibeContextWindows(config: ConfigView): ReadonlyMap<string, number> {
+  const windows = new Map<string, number>();
+  for (const entry of config.models ?? []) {
+    const slug = entry.alias?.trim() || entry.name.trim();
+    const size = entry.maxContextLength;
+    if (slug && typeof size === "number" && size > 0) windows.set(slug, size);
+  }
+  return windows;
+}
+
 function vibeModelsFromConfig(
   config: ConfigView,
   fallback: ReadonlyArray<ServerProviderModel>,
@@ -189,6 +200,8 @@ interface VibeProbeResult {
   readonly smartApprove?: boolean | undefined;
   readonly version: string | null;
   readonly models: ReadonlyArray<ServerProviderModel>;
+  /** The context window each model advertises, keyed by the slug the picker uses. */
+  readonly contextWindows?: ReadonlyMap<string, number>;
   readonly installed: boolean;
   readonly message?: string;
   readonly account?: VibeAccountStatus | undefined;
@@ -332,6 +345,7 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
             ),
             installed: true,
             account,
+            contextWindows: vibeContextWindows(config),
           } satisfies VibeProbeResult;
         }),
     ),
@@ -365,6 +379,7 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   probeCwd: string,
   accountCache?: Ref.Ref<VibeAccountStatus | undefined>,
   smartApproveCache?: Ref.Ref<boolean>,
+  contextWindows?: Ref.Ref<ReadonlyMap<string, number>>,
 ): Effect.fn.Return<ServerProviderDraft, never, ChildProcessSpawner.ChildProcessSpawner> {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!settings.enabled) {
@@ -373,6 +388,8 @@ export const checkVibeProviderStatus = Effect.fn("VibeStatus.checkVibeProviderSt
   const cache = accountCache ?? (yield* Ref.make<VibeAccountStatus | undefined>(undefined));
   const cachedBefore = yield* Ref.get(cache);
   const probe = yield* probeVibeAppServer(settings, environment, probeCwd);
+  // The adapter answers a model's context window before its first turn, so keep the catalog's.
+  if (contextWindows && probe.contextWindows) yield* Ref.set(contextWindows, probe.contextWindows);
   // A live update published while the probe ran is newer; otherwise the probe's own read wins.
   const account = yield* Ref.updateAndGet(cache, (cached) =>
     cached !== cachedBefore || !probe.account || (cached && probe.account.auth.status === "unknown")

@@ -146,6 +146,8 @@ interface VibeAdapterOptions {
     getSessionId: () => string | undefined,
   ) => Effect.Effect<void, never, Scope.Scope>;
   readonly onSessionAuthenticationRequired?: Effect.Effect<void>;
+  /** The context window Vibe's catalog advertises for a model, when it knows one. */
+  readonly getContextWindow?: (model: string) => number | undefined;
 }
 
 // Agents and tools can still ask for Plan mode, which must never run with the tools of a normal turn.
@@ -3472,6 +3474,8 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       awaitBackgroundTasks,
       applyRuntimeMode,
       hasPendingBackgroundWork: Effect.sync(() => !connection.closing && hasBackgroundWork()),
+      // The catalog's window answers before the first turn, which a handoff needs.
+      getModelContextWindow: (modelSelection) => options.getContextWindow?.(modelSelection.model),
       // Vibe reuses a model connection for 30 seconds after its last answer, even a dead one, and
       // then waits up to 12 minutes for the next answer.
       releaseOnNetworkChange: Effect.sync(

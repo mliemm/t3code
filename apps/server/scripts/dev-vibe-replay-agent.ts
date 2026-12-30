@@ -93,7 +93,14 @@ function runAgent() {
       case "config/read":
         return {
           config: {
-            models: [{ alias: "replay-model", name: "replay-model", displayName: "Replay Model" }],
+            models: [
+              {
+                alias: "replay-model",
+                name: "replay-model",
+                displayName: "Replay Model",
+                maxContextLength: 131_072,
+              },
+            ],
             defaultModelAlias: "replay-model",
           },
         };

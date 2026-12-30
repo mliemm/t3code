@@ -68,6 +68,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     readonly environment?: NodeJS.ProcessEnv;
     readonly runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"];
     readonly cwd?: string;
+    readonly getContextWindow?: (model: string) => number | undefined;
   } = {},
 ) {
   const { spawner, send, responses, seenRequests, takeRequest } =
@@ -86,6 +87,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
     instanceId,
     settings: decodeSettings({}),
     environment: options.environment ?? {},
+    ...(options.getContextWindow ? { getContextWindow: options.getContextWindow } : {}),
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
   const runtime = yield* adapter.openSession({
@@ -674,6 +676,18 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       );
       expect(failure).toMatchObject({ _tag: "ProviderAdapterRollbackThreadError" });
       expect(vibe.seenRequests.some(({ method }) => method === "session/rewind")).toBe(false);
+    }),
+  );
+  it.effect("answers a model's context window from the catalog", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe(undefined, {
+        getContextWindow: (model) => (model === "mistral-large" ? 1_048_576 : undefined),
+      });
+      const selection = vibe.turnInput(1).modelSelection;
+      expect(vibe.runtime.getModelContextWindow?.(selection)).toBe(1_048_576);
+      expect(
+        vibe.runtime.getModelContextWindow?.({ ...selection, model: "other-model" }),
+      ).toBeUndefined();
     }),
   );
   it.effect("moves a fork into the target checkout", () =>

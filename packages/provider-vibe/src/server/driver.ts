@@ -174,9 +174,18 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
         ...draft,
         setup: { canAuthenticate: auth !== undefined, canInstall },
       });
+    // The catalog's context windows, so a handoff knows a model's window before its first turn.
+    const contextWindows = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
     const checkProvider = readLiveAccount().pipe(
       Effect.andThen(
-        checkVibeProviderStatus(effectiveConfig, processEnv, cwd, account, smartApprove),
+        checkVibeProviderStatus(
+          effectiveConfig,
+          processEnv,
+          cwd,
+          account,
+          smartApprove,
+          contextWindows,
+        ),
       ),
       Effect.map(stampIdentity),
       provideSpawner,
@@ -235,6 +244,7 @@ export const VibeDriver: ProviderDriver<VibeSettings, VibeDriverEnv, VibeUsageEn
             Effect.map((sample) => sample?.usageLimits),
           ),
           onWorkspaceRescan: (cwd) => Queue.offer(rescans, cwd).pipe(Effect.asVoid),
+          getContextWindow: (model) => Ref.getUnsafe(contextWindows).get(model),
           onSessionAuthenticationRequired: Ref.set(account, {
             auth: { status: "unauthenticated", type: "vibe", label: "Vibe" },
             usageLimits: undefined,

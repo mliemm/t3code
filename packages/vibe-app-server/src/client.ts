@@ -149,6 +149,8 @@ const ConfigModelEntry = Schema.Struct({
   displayName: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
   thinkingLevels: Schema.optional(Schema.Array(Schema.String)),
+  /** The model's context window, absent when Vibe does not know it. */
+  maxContextLength: Schema.optional(Schema.NullOr(Schema.Number)),
   /** Set when the account's plan cannot run the model. */
   requires: Schema.optional(Schema.NullOr(Schema.Unknown)),
 });
