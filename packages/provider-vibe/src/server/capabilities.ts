@@ -26,7 +26,7 @@ export const VibeProviderCapabilities = {
     supportsInterrupt: true,
     supportsActiveSteering: true,
     activeSteeringDuringCompaction: true,
-    supportsSteeringByInterruptRestart: false,
+    supportsSteeringByInterruptRestart: true,
     supportsNativeResume: true,
     supportsNativeGoals: true,
     // T3 owns the waiting queue so model settings are applied only when a turn starts.
