@@ -66,6 +66,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   options: {
     readonly environment?: NodeJS.ProcessEnv;
     readonly runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"];
+    readonly cwd?: string;
   } = {},
 ) {
   const { spawner, send, responses, seenRequests, takeRequest } =
@@ -76,7 +77,7 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
   const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
     runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: "default",
-    cwd: null,
+    cwd: options.cwd ?? null,
   });
 
   const adapter = yield* makeVibeAdapter({
@@ -544,6 +545,28 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         "message-2",
         undefined,
       ]);
+    }),
+  );
+  it.effect("moves a fork into the target checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const source = yield* fs.makeTempDirectoryScoped({ prefix: "vibe-fork-source-" });
+      const target = yield* fs.makeTempDirectoryScoped({ prefix: "vibe-fork-target-" });
+      const vibe = yield* openFakeVibe(undefined, { cwd: source });
+
+      const forked = yield* vibe.runtime.forkThread({
+        sourceProviderThread: vibe.providerThread,
+        targetThreadId: ThreadId.make("vibe-thread-fork"),
+        runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          ...vibe.runtimePolicy,
+          cwd: target,
+        }),
+      });
+
+      // Vibe pins a fork to its source's folder, so the adapter has to move it.
+      const relocate = vibe.seenRequests.find(({ method }) => method === "session/relocate");
+      expect(relocate?.params["cwd"]).toBe(yield* fs.realPath(target));
+      expect(forked.nativeThreadRef?.nativeId).toBe("native-session-fork-1");
     }),
   );
 });

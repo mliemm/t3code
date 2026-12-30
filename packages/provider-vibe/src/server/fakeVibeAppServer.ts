@@ -7,9 +7,42 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { asRecord, nonEmpty } from "./record.ts";
+
 const decodeMessage = Schema.decodeSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
 );
+
+const NATIVE_SESSION_ID = "native-session";
+
+/** What the fake remembers about one session, so fork, relocate and rewind answer like Vibe. */
+type FakeSession = {
+  cwd: string | undefined;
+  history: Array<Record<string, unknown>>;
+};
+
+const textOf = (message: unknown) =>
+  (Array.isArray(message) ? message : [])
+    .flatMap((part) => {
+      const record = asRecord(part);
+      return record?.["type"] === "text" && typeof record["text"] === "string"
+        ? [record["text"]]
+        : [];
+    })
+    .join("\n");
+
+/** The user entry Vibe records when a turn starts, which a rewind cuts at. */
+const userEntry = (sessionId: string, turnId: string, message: unknown) => ({
+  id: `entry:user:${turnId}`,
+  sessionId,
+  turnId,
+  type: "message",
+  role: "user",
+  generationStatus: "completed",
+  content: [{ type: "text", text: textOf(message) }],
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+});
 
 type FakeReply =
   | { readonly result: unknown }
@@ -38,6 +71,8 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
     encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   const processes: Array<Queue.Queue<Uint8Array, Cause.Done>> = [];
   let turnCount = 0;
+  let forkCount = 0;
+  const sessions = new Map<string, FakeSession>();
   const spawner = ChildProcessSpawner.make(() =>
     Effect.gen(function* () {
       let agentConfig: { agent?: string; autoApprove?: boolean } = {};
@@ -75,38 +110,65 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
               }
               yield* Queue.offer(requests, { method, params });
               const custom = reply(method, params);
-              if (custom !== undefined) {
-                if ("hang" in custom) continue;
-                yield* sendToProcess({ id: message["id"], ...custom });
-                continue;
-              }
+              if (custom !== undefined && "hang" in custom) continue;
+              const sessionId = String(params["sessionId"] ?? NATIVE_SESSION_ID);
               let result: unknown = {};
               if (method === "initialize")
-                result = { serverInfo: { name: "vibe-app-server", version: "3.2.9" } };
+                result = {
+                  serverInfo: { name: "vibe-app-server", version: "3.2.9" },
+                  // Vibe 3.2 reports protocol 1, which is what unlocks native fork.
+                  protocolVersion: 1,
+                };
               if (method === "runtime/read") {
                 const bypassToolPermissions = agentConfig.autoApprove === true;
                 const name = bypassToolPermissions ? "auto-approve" : agentConfig.agent;
                 result = { runtime: { bypassToolPermissions, activeApprovalPolicy: { name } } };
               }
               if (method === "session/start" || method === "session/resume") {
-                const agentConfig = params["agentConfig"] as { cwd?: string } | undefined;
-                result = { state: { session: { id: "native-session", cwd: agentConfig?.cwd } } };
+                const opened = method === "session/resume" ? sessionId : NATIVE_SESSION_ID;
+                const started = params["agentConfig"] as { cwd?: string } | undefined;
+                if (!sessions.has(opened)) sessions.set(opened, { cwd: started?.cwd, history: [] });
+                result = { state: { session: { id: opened, cwd: sessions.get(opened)?.cwd } } };
               }
-              if (method === "session/history/list") result = { items: [] };
+              if (method === "session/history/list")
+                result = { items: sessions.get(sessionId)?.history ?? [] };
               // No tool rule by default, so a mode check passes unless a test sets one.
               if (method === "config/effective/read") result = { config: { tools: {} } };
               if (method === "config/reload") result = { status: "applied" };
               if (method === "turn/start") {
                 result = {
-                  turn: {
-                    id: `turn-${++turnCount}`,
-                    sessionId: "native-session",
-                    status: "in_progress",
-                  },
+                  turn: { id: `turn-${++turnCount}`, sessionId, status: "in_progress" },
                 };
               }
               if (method === "turn/steer") result = { accepted: true };
-              yield* sendToProcess({ id: message["id"], result });
+              if (method === "session/fork") {
+                const source = sessions.get(String(params["sourceSessionId"]));
+                const forkedId = `native-session-fork-${++forkCount}`;
+                // Vibe pins a fork to its source's folder until a relocate moves it.
+                sessions.set(forkedId, { cwd: source?.cwd, history: [...(source?.history ?? [])] });
+                result = { state: { session: { id: forkedId, cwd: source?.cwd } } };
+              }
+              if (method === "session/relocate") {
+                const moved = sessions.get(sessionId);
+                if (moved) moved.cwd = String(params["cwd"]);
+                result = { state: { session: { id: sessionId, cwd: moved?.cwd } } };
+              }
+              if (method === "session/rewind") {
+                const rewound = sessions.get(sessionId);
+                const at =
+                  rewound?.history.findIndex((entry) => entry["id"] === params["entryId"]) ?? -1;
+                // Vibe drops the anchor entry and everything after it.
+                if (rewound && at >= 0) rewound.history = rewound.history.slice(0, at);
+                result = { state: { session: { id: sessionId } } };
+              }
+              if (custom !== undefined && "result" in custom) result = custom.result;
+              if (method === "turn/start") {
+                const turnId = nonEmpty(asRecord(asRecord(result)?.["turn"])?.["id"]);
+                const session = sessions.get(sessionId);
+                if (turnId !== undefined && session)
+                  session.history.push(userEntry(sessionId, turnId, params["message"]));
+              }
+              yield* sendToProcess({ id: message["id"], ...(custom ?? { result }) });
               if (method === "session/stop") {
                 yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0));
                 yield* Queue.end(stdout);

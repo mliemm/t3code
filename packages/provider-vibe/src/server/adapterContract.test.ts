@@ -17,14 +17,28 @@ const NATIVE_SESSION_ID = "native-session";
 
 type FakeVibeAppServer = Effect.Success<ReturnType<typeof makeFakeVibeAppServer>>;
 
-const notification = (method: string, params: Record<string, unknown>) => ({
+const notification = (
+  method: string,
+  params: Record<string, unknown>,
+  sessionId = NATIVE_SESSION_ID,
+) => ({
   method,
-  params: { sessionId: NATIVE_SESSION_ID, ...params },
+  params: { sessionId, ...params },
 });
 
 /** Vibe names the turn it starts, so the fake derives one from the prompt it was given. */
 const turnIdFor = (params: Record<string, unknown>) =>
   `turn:${String(params["clientUserMessageId"])}`;
+
+const textOf = (message: unknown) =>
+  (Array.isArray(message) ? message : [])
+    .flatMap((part) => {
+      const record = asRecord(part);
+      return record?.["type"] === "text" && typeof record["text"] === "string"
+        ? [record["text"]]
+        : [];
+    })
+    .join("\n");
 
 const turnStartReply: FakeReplier = (method, params) =>
   method === "turn/start"
@@ -35,11 +49,13 @@ const turnStartReply: FakeReplier = (method, params) =>
       }
     : undefined;
 
-const turnStarted = (fake: FakeVibeAppServer, turnId: string) =>
+const turnStarted = (fake: FakeVibeAppServer, turnId: string, sessionId = NATIVE_SESSION_ID) =>
   fake.send(
-    notification("turn/started", {
-      turn: { id: turnId, sessionId: NATIVE_SESSION_ID, status: "in_progress" },
-    }),
+    notification(
+      "turn/started",
+      { turn: { id: turnId, sessionId, status: "in_progress" } },
+      sessionId,
+    ),
   );
 
 const turnEnded = (
@@ -47,16 +63,19 @@ const turnEnded = (
   turnId: string,
   status: string,
   extra: Record<string, unknown> = {},
+  sessionId = NATIVE_SESSION_ID,
 ) =>
   fake.send(
-    notification("turn/completed", {
-      turn: { id: turnId, sessionId: NATIVE_SESSION_ID, status, ...extra },
-    }),
+    notification(
+      "turn/completed",
+      { turn: { id: turnId, sessionId, status, ...extra } },
+      sessionId,
+    ),
   );
 
-const assistantEntry = (turnId: string, text: string) => ({
+const assistantEntry = (turnId: string, text: string, sessionId = NATIVE_SESSION_ID) => ({
   id: `entry:${turnId}`,
-  sessionId: NATIVE_SESSION_ID,
+  sessionId,
   turnId,
   type: "message",
   role: "assistant",
@@ -78,7 +97,12 @@ const makeContractAdapter = Effect.fn("VibeContract.makeAdapter")(function* (
   return { adapter, fake };
 });
 
-type TurnScript = (fake: FakeVibeAppServer, turnId: string, eventId: number) => Effect.Effect<void>;
+type TurnScript = (
+  fake: FakeVibeAppServer,
+  turnId: string,
+  eventId: number,
+  sessionId: string,
+) => Effect.Effect<void>;
 
 /** Plays the script for every turn the adapter starts, as the app-server would. */
 const driveTurns = (fake: FakeVibeAppServer, script: TurnScript) =>
@@ -86,7 +110,7 @@ const driveTurns = (fake: FakeVibeAppServer, script: TurnScript) =>
     let eventId = 0;
     while (true) {
       const params = yield* fake.takeRequest("turn/start");
-      yield* script(fake, turnIdFor(params), ++eventId);
+      yield* script(fake, turnIdFor(params), ++eventId, String(params["sessionId"]));
     }
   }).pipe(Effect.forkScoped);
 
@@ -96,24 +120,25 @@ const turnFixture = Effect.fn("VibeContract.turnFixture")(function* (script: Tur
   return { adapter };
 });
 
-const completeTurn: TurnScript = (fake, turnId, eventId) =>
+const completeTurn: TurnScript = (fake, turnId, eventId, sessionId) =>
   Effect.gen(function* () {
-    yield* turnStarted(fake, turnId);
+    yield* turnStarted(fake, turnId, sessionId);
     yield* fake.send(
-      notification("history/entryAdded", {
-        eventId,
-        entry: assistantEntry(turnId, "Hello from Vibe"),
-      }),
+      notification(
+        "history/entryAdded",
+        { eventId, entry: assistantEntry(turnId, "Hello from Vibe", sessionId) },
+        sessionId,
+      ),
     );
-    yield* turnEnded(fake, turnId, "completed");
+    yield* turnEnded(fake, turnId, "completed", {}, sessionId);
   });
 
 const failTurn =
   (error: Record<string, unknown>): TurnScript =>
-  (fake, turnId) =>
+  (fake, turnId, _eventId, sessionId) =>
     Effect.gen(function* () {
-      yield* turnStarted(fake, turnId);
-      yield* turnEnded(fake, turnId, "failed", { error });
+      yield* turnStarted(fake, turnId, sessionId);
+      yield* turnEnded(fake, turnId, "failed", { error }, sessionId);
     });
 
 AdapterContract.suite("VibeAdapter", {
@@ -126,12 +151,12 @@ AdapterContract.suite("VibeAdapter", {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const { adapter, fake } = yield* makeContractAdapter();
-      yield* driveTurns(fake, (server, turnId) =>
+      yield* driveTurns(fake, (server, turnId, _eventId, sessionId) =>
         Effect.gen(function* () {
-          yield* turnStarted(server, turnId);
+          yield* turnStarted(server, turnId, sessionId);
           yield* Deferred.succeed(started, undefined);
           yield* server.takeRequest("turn/interrupt");
-          yield* turnEnded(server, turnId, "interrupted");
+          yield* turnEnded(server, turnId, "interrupted", {}, sessionId);
         }),
       );
       return { adapter, awaitTurnStarted: Deferred.await(started) };
@@ -140,17 +165,17 @@ AdapterContract.suite("VibeAdapter", {
     Effect.gen(function* () {
       let answered: Record<string, unknown> | undefined;
       const { adapter, fake } = yield* makeContractAdapter();
-      yield* driveTurns(fake, (server, turnId) =>
+      yield* driveTurns(fake, (server, turnId, _eventId, sessionId) =>
         Effect.gen(function* () {
-          yield* turnStarted(server, turnId);
+          yield* turnStarted(server, turnId, sessionId);
           yield* server.send({
             id: 100,
             method: "callback/call",
             params: {
-              sessionId: NATIVE_SESSION_ID,
+              sessionId,
               callback: {
                 callbackId: "vibe-approval-1",
-                sessionId: NATIVE_SESSION_ID,
+                sessionId,
                 turnId,
                 detail: {
                   kind: "approval",
@@ -161,7 +186,7 @@ AdapterContract.suite("VibeAdapter", {
             },
           });
           answered = yield* server.takeRequest("callback/result");
-          yield* turnEnded(server, turnId, "completed");
+          yield* turnEnded(server, turnId, "completed", {}, sessionId);
         }),
       );
       return {
@@ -185,9 +210,9 @@ AdapterContract.suite("VibeAdapter", {
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
       const { adapter, fake } = yield* makeContractAdapter();
-      yield* driveTurns(fake, (server, turnId) =>
+      yield* driveTurns(fake, (server, turnId, _eventId, sessionId) =>
         Effect.gen(function* () {
-          yield* turnStarted(server, turnId);
+          yield* turnStarted(server, turnId, sessionId);
           yield* Deferred.succeed(started, undefined);
         }),
       );
@@ -209,4 +234,85 @@ AdapterContract.suite("VibeAdapter", {
         timeoutAdvance: "31 seconds",
       };
     }),
+  steerTurn: () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let activeTurnId: string | undefined;
+      const { adapter, fake } = yield* makeContractAdapter();
+      yield* driveTurns(fake, (server, turnId, _eventId, sessionId) =>
+        Effect.gen(function* () {
+          activeTurnId = turnId;
+          yield* turnStarted(server, turnId, sessionId);
+          yield* Deferred.succeed(started, undefined);
+        }),
+      );
+      return {
+        adapter,
+        awaitTurnStarted: Deferred.await(started),
+        afterSteer: Effect.gen(function* () {
+          const turnId = activeTurnId;
+          if (turnId === undefined) return yield* Effect.die(new Error("no active turn to steer"));
+          const steer = fake.seenRequests.find((request) => request.method === "turn/steer");
+          const params = steer?.params;
+          if (
+            params?.["expectedTurnId"] !== turnId ||
+            !textOf(params["message"]).includes("Follow-up steer")
+          )
+            return yield* Effect.die(
+              new Error(
+                `expected turn/steer for ${turnId} containing "Follow-up steer", got ${JSON.stringify(params)}`,
+              ),
+            );
+          yield* fake.send(
+            notification("history/entryAdded", {
+              eventId: 1,
+              entry: assistantEntry(turnId, "Steered reply"),
+            }),
+          );
+          yield* turnEnded(fake, turnId, "completed");
+        }),
+        // A malformed `turn/steer` reply is treated as unconfirmed, so the turn still completes.
+        // Only the receipt proves Vibe actually took the steer.
+        verify: (harness) =>
+          Effect.gen(function* () {
+            const unconfirmed = harness
+              .turnItems()
+              .filter(
+                (item) =>
+                  item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+              );
+            if (unconfirmed.length > 0)
+              return yield* Effect.die(
+                new Error("Vibe never confirmed the steer, so this proved nothing"),
+              );
+            yield* harness
+              .awaitEventOf(
+                "steer.updated",
+                (event) => event.status === "completed",
+                "steer accepted",
+              )
+              .pipe(Effect.orDie);
+          }),
+      };
+    }),
+  forkThread: () =>
+    Effect.gen(function* () {
+      const { adapter, fake } = yield* makeContractAdapter();
+      yield* driveTurns(fake, completeTurn);
+      return {
+        adapter,
+        // The fork has to run on its own native session, not the one it came from.
+        verify: () =>
+          Effect.sync(() => {
+            const sessions = fake.seenRequests
+              .filter(({ method }) => method === "turn/start")
+              .map(({ params }) => params["sessionId"]);
+            if (sessions.length !== 2 || sessions[1] !== "native-session-fork-1")
+              throw new Error(
+                `expected the forked turn on native-session-fork-1, got ${JSON.stringify(sessions)}`,
+              );
+          }),
+      };
+    }),
+  rollbackThread: () => turnFixture(completeTurn),
 });
