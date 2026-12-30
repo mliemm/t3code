@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CheckpointId,
   MessageId,
   NodeId,
   ProjectId,
@@ -545,6 +546,134 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
         "message-2",
         undefined,
       ]);
+    }),
+  );
+  it.effect("fails a turn Vibe completed with a stated reason", () =>
+    Effect.gen(function* () {
+      for (const [reason, expected] of [
+        [{ skipReason: "" }, "skipped"],
+        [{ rejectReason: "policy refused output" }, "policy refused output"],
+        [{ stopReason: "length" }, "truncated"],
+        [{ stopReason: "limit" }, "limit"],
+      ] as const) {
+        const vibe = yield* openFakeVibe();
+        yield* vibe.runtime.startTurn(vibe.turnInput(1));
+        yield* vibe.takeEvent("provider_turn.updated");
+        yield* vibe.notify("turn/started", { turn: { id: "turn-1" } });
+        yield* vibe.notify("turn/completed", {
+          turn: { id: "turn-1", status: "completed", ...reason },
+        });
+        const terminal = yield* vibe.takeEvent("turn.terminal");
+        expect(terminal.status).toBe("failed");
+        expect(terminal.failure?.message).toContain(expected);
+      }
+    }),
+  );
+  it.effect("keeps an interrupted reply in the snapshot and drops a superseded draft", () =>
+    Effect.gen(function* () {
+      const entry = (id: string, cause: string, text: string) => ({
+        id,
+        sessionId: "native-session",
+        type: "message",
+        role: "assistant",
+        generationStatus: "completed",
+        outcome: { type: "discarded", cause },
+        content: [{ type: "text", text }],
+      });
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/history/list"
+          ? {
+              result: {
+                items: [
+                  entry("interrupted", "interrupt", "First paragraph"),
+                  entry("draft", "retry", "Superseded draft"),
+                ],
+              },
+            }
+          : undefined,
+      );
+      const snapshot = yield* vibe.runtime.readThreadSnapshot({
+        providerThread: vibe.providerThread,
+      });
+      expect(snapshot.messages.map((message) => message.text)).toEqual(["First paragraph"]);
+    }),
+  );
+  it.effect("refuses a turn when Vibe keeps another model", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "config/model/write"
+          ? {
+              result: {
+                status: "applied",
+                runtime: { config: { activeModel: { alias: "other-model", thinking: "off" } } },
+              },
+            }
+          : undefined,
+      );
+      const failure = yield* Effect.flip(vibe.runtime.startTurn(vibe.turnInput(1)));
+      expect(failure).toMatchObject({
+        _tag: "ProviderAdapterTurnStartError",
+        refusedBeforePrompt: true,
+        cause: { detail: expect.stringContaining("other-model") },
+      });
+    }),
+  );
+  it.effect("refuses a turn when Vibe keeps another thinking level", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "config/model/write"
+          ? {
+              result: {
+                status: "applied",
+                runtime: {
+                  config: { activeModel: { alias: "mistral-large", thinking: "off" } },
+                },
+              },
+            }
+          : undefined,
+      );
+      const input = vibe.turnInput(1);
+      const failure = yield* Effect.flip(
+        vibe.runtime.startTurn({
+          ...input,
+          modelSelection: {
+            ...input.modelSelection,
+            options: [{ id: "thinking", value: "high" }],
+          },
+        }),
+      );
+      expect(failure).toMatchObject({
+        _tag: "ProviderAdapterTurnStartError",
+        refusedBeforePrompt: true,
+        cause: { detail: expect.stringContaining("thinking level") },
+      });
+    }),
+  );
+  it.effect("refuses a rollback while Vibe work is still running", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe();
+      yield* vibe.notify("session/snapshot", {
+        state: {
+          backgroundProcesses: [{ processId: "job", command: "make", status: "running" }],
+        },
+      });
+      yield* vibe.takeEvent(
+        "provider_thread.updated",
+        (event) => event.providerThread.pendingBackgroundTasks?.length === 1,
+      );
+      const failure = yield* Effect.flip(
+        vibe.runtime.rollbackThread({
+          providerThread: vibe.providerThread,
+          providerThreadTurns: [],
+          target: {
+            type: "thread_start",
+            checkpointId: CheckpointId.make("checkpoint"),
+            appRunOrdinal: 0,
+          },
+        }),
+      );
+      expect(failure).toMatchObject({ _tag: "ProviderAdapterRollbackThreadError" });
+      expect(vibe.seenRequests.some(({ method }) => method === "session/rewind")).toBe(false);
     }),
   );
   it.effect("moves a fork into the target checkout", () =>

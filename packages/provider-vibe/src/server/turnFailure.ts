@@ -78,6 +78,44 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
   });
 }
 
+/**
+ * Vibe reports a hook's skip or reject, and an answer cut off by a limit, as a completed turn.
+ * None of them is an answer, so the turn failed with the reason Vibe stated.
+ */
+export function vibeStatedReasonFailure(
+  turn: Record<string, unknown>,
+): ReturnType<typeof makeProviderFailure> | undefined {
+  // Vibe sets the field even when the hook gave no text, so presence is the signal.
+  const skipReason = turn["skipReason"];
+  if (skipReason !== undefined && skipReason !== null)
+    return makeProviderFailure({
+      message: nonEmpty(skipReason) ?? "Vibe skipped this turn.",
+      class: "provider_error",
+      code: "skipped",
+    });
+  const rejectReason = turn["rejectReason"];
+  if (rejectReason !== undefined && rejectReason !== null)
+    return makeProviderFailure({
+      message: nonEmpty(rejectReason) ?? "Vibe rejected this turn's output.",
+      class: "provider_error",
+      code: "rejected",
+    });
+  const stopReason = nonEmpty(turn["stopReason"]);
+  if (stopReason === "length")
+    return makeProviderFailure({
+      message: "Vibe stopped at the output limit, so the reply is truncated.",
+      class: "provider_error",
+      code: "output_limit",
+    });
+  if (stopReason === "limit")
+    return makeProviderFailure({
+      message: "Vibe stopped at the iteration limit.",
+      class: "provider_error",
+      code: "iteration_limit",
+    });
+  return undefined;
+}
+
 export interface ProviderRetry {
   readonly failure: ReturnType<typeof makeProviderFailure>;
   readonly retry: OrchestrationV2ProviderRetry;

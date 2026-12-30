@@ -76,6 +76,8 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
   const spawner = ChildProcessSpawner.make(() =>
     Effect.gen(function* () {
       let agentConfig: { agent?: string; autoApprove?: boolean } = {};
+      // The settings this process runs, which `config/model/write` reports back.
+      let activeModel = { alias: "mistral-large-4-0", thinking: "off" };
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
       const process = processes.push(stdout);
@@ -128,7 +130,18 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
                 const opened = method === "session/resume" ? sessionId : NATIVE_SESSION_ID;
                 const started = params["agentConfig"] as { cwd?: string } | undefined;
                 if (!sessions.has(opened)) sessions.set(opened, { cwd: started?.cwd, history: [] });
+                activeModel = {
+                  alias: nonEmpty(params["model"]) ?? activeModel.alias,
+                  thinking: nonEmpty(params["reasoningEffort"]) ?? activeModel.thinking,
+                };
                 result = { state: { session: { id: opened, cwd: sessions.get(opened)?.cwd } } };
+              }
+              if (method === "config/model/write") {
+                activeModel = {
+                  alias: nonEmpty(params["modelAlias"]) ?? activeModel.alias,
+                  thinking: nonEmpty(params["reasoningEffort"]) ?? activeModel.thinking,
+                };
+                result = { status: "applied", runtime: { config: { activeModel } } };
               }
               if (method === "session/history/list")
                 result = { items: sessions.get(sessionId)?.history ?? [] };

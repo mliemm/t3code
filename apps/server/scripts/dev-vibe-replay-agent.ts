@@ -30,6 +30,8 @@ const turn = (id: string, status: string) => ({ id, sessionId: SESSION_ID, statu
 
 function runAgent() {
   let agentConfig: AgentConfig = {};
+  // The settings this process runs, which `config/model/write` reports back.
+  let activeModel = { alias: "replay-model", thinking: "off" };
   let turns = 0;
   let eventId = 0;
 
@@ -101,7 +103,11 @@ function runAgent() {
         return { status: "applied" };
       // The adapter writes the thread's model before every turn, and a refusal fails the turn.
       case "config/model/write":
-        return {};
+        activeModel = {
+          alias: (params["modelAlias"] as string | undefined) ?? activeModel.alias,
+          thinking: (params["reasoningEffort"] as string | undefined) ?? activeModel.thinking,
+        };
+        return { status: "applied", runtime: { config: { activeModel } } };
       case "account/read":
         return { account: { status: "ready", plan: { kind: "replay", name: "Replay" } } };
       case "session/start":

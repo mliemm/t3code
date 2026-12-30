@@ -198,7 +198,13 @@ export const vibeThreadSnapshot = Effect.fn("VibeAdapter.buildThreadSnapshot")(f
   for (const entry of historyEntries) {
     const role = entry["role"];
     if (entry["type"] !== "message" || (role !== "user" && role !== "assistant")) continue;
-    if (asRecord(entry["outcome"])?.["type"] === "discarded") continue;
+    const outcome = asRecord(entry["outcome"]);
+    if (outcome?.["type"] === "discarded") {
+      // Vibe keeps an interrupted or failed reply visible but out of the model's context. A draft
+      // that a retry or a steer superseded was never the answer, so it stays out of the snapshot.
+      const cause = nonEmpty(outcome["cause"]);
+      if (role !== "assistant" || (cause !== "interrupt" && cause !== "failure")) continue;
+    }
     const display = asRecord(entry["userDisplayContent"]);
     if (
       role === "user" &&

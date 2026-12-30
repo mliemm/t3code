@@ -186,6 +186,16 @@ const ConfigWriteResult = Schema.Struct({
   rejected: Schema.optional(Schema.Boolean),
   reason: Schema.optional(Schema.NullOr(Schema.String)),
   failures: Schema.optional(Schema.Array(Schema.String)),
+  /** `pending` means the session still runs the previous settings until its turn ends. */
+  status: Schema.optional(Schema.Literals(["applied", "pending"])),
+  /** The settings the write produced, so a caller can check what Vibe actually runs. */
+  runtime: Schema.optional(
+    Schema.Struct({
+      config: Schema.Struct({
+        activeModel: Schema.Struct({ alias: Schema.String, thinking: Schema.String }),
+      }),
+    }),
+  ),
 });
 
 /**

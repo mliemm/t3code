@@ -117,6 +117,7 @@ import { makeVibeTurnInstructions } from "./turnInstructions.ts";
 import {
   FAILURE_ITEM_ORDINAL,
   makeVibeProviderRetries,
+  vibeStatedReasonFailure,
   vibeTurnFailure,
   type ProviderRetry,
 } from "./turnFailure.ts";
@@ -1112,13 +1113,16 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       if (state.recoveredStop?.nativeTurnId === nativeTurnId) state.recoveredStop = undefined;
       const completedAt = entryTime(turn ?? {}, "completedAt") ?? (yield* DateTime.now);
       const status = nonEmpty(turn?.["status"]) ?? method.replace("turn/", "");
+      // Vibe reports a hook's skip or reject, and a truncated answer, as a completed turn.
+      const statedReason = status === "completed" ? vibeStatedReasonFailure(turn ?? {}) : undefined;
       // A user-cancelled turn is its own terminal status, not a failure.
       const terminalStatus =
-        chain?.turnId === nativeTurnId &&
-        (turn?.["skipReason"] || (chain.stopping && status === "completed"))
+        chain?.turnId === nativeTurnId && chain.stopping && status === "completed"
           ? "interrupted"
-          : (VibeAppServer.TERMINAL_TURN_STATUSES.find((terminal) => terminal === status) ??
-            "completed");
+          : statedReason !== undefined
+            ? "failed"
+            : (VibeAppServer.TERMINAL_TURN_STATUSES.find((terminal) => terminal === status) ??
+              "completed");
       for (const [entryId, entry] of history.entries) {
         if (entry["turnId"] !== nativeTurnId || !isOpenHistoryEntry(entry)) continue;
         const finalEntry = settledHistoryEntry(entry, { status: terminalStatus, completedAt });
@@ -1156,7 +1160,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       if (state.activeTurn === tracked) state.activeTurn = undefined;
       const owner = chain;
       if (owner && owner.turnId === nativeTurnId) {
-        if (!owner.stopping && terminalStatus === "completed" && !turn?.["skipReason"]) {
+        if (!owner.stopping && terminalStatus === "completed") {
           owner.waiting = completedTurn;
           yield* checkGoalEnd(owner, completedTurn).pipe(Effect.forkIn(connection.scope));
           return;
@@ -1179,7 +1183,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         ...(terminalStatus === "failed"
           ? {
               status: terminalStatus,
-              failure: vibeTurnFailure(turn?.["error"]),
+              failure: statedReason ?? vibeTurnFailure(turn?.["error"]),
               failureItemOrdinal: FAILURE_ITEM_ORDINAL,
               ...(providerRetry && {
                 retry: providerRetry.retry,
@@ -2540,18 +2544,35 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         turnInput.message.attachments,
       ).pipe(Effect.mapError(refused));
       const modelAlias = resolveVibeModelId(turnInput.modelSelection.model);
+      const thinking = getModelSelectionStringOptionValue(turnInput.modelSelection, "thinking");
       const modelWriteRejected = (cause: unknown) => refused(vibeModelPickError(modelAlias, cause));
       const modelWrite = yield* connection.client
         .configModelWrite({
           sessionId: nativeSessionId,
           modelAlias,
-          reasoningEffort: getModelSelectionStringOptionValue(turnInput.modelSelection, "thinking"),
+          reasoningEffort: thinking,
           sessionOnly: true,
         })
         .pipe(Effect.timeout("10 seconds"), Effect.mapError(modelWriteRejected));
       if (modelWrite.rejected || modelWrite.failures?.length) {
         return yield* modelWriteRejected(modelWrite);
       }
+      // Vibe's own settings can keep the session on another model or level, so check what it runs.
+      const applied = modelWrite.runtime?.config.activeModel;
+      if (modelWrite.status === "pending")
+        return yield* modelWriteRejected(
+          adapterError("Vibe has not applied the model yet. Try again once the current turn ends."),
+        );
+      if (applied !== undefined && applied.alias !== modelAlias)
+        return yield* modelWriteRejected(
+          adapterError(`Vibe is running ${applied.alias} instead of ${modelAlias}.`),
+        );
+      if (applied !== undefined && thinking !== undefined && applied.thinking !== thinking)
+        return yield* modelWriteRejected(
+          adapterError(
+            `Vibe is running thinking level ${applied.thinking} instead of ${thinking}.`,
+          ),
+        );
       yield* contextMeter.selectModel(nativeSessionId, modelAlias);
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
       const prompt = instructions.prompt(message.text, turnInput, mcpSession, interactive);
@@ -3164,6 +3185,11 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             checkpointId: target.checkpointId,
             ...(cause === undefined ? {} : { cause }),
           });
+        // Work still running would report into the history this rewind cuts.
+        if (hasBackgroundWork())
+          return yield* rollbackError(
+            adapterError("Stop the running Vibe work before rolling back this thread."),
+          );
         const targetTurnId =
           target.type === "provider_turn"
             ? (target.providerTurn.nativeTurnRef?.nativeId ?? undefined)
