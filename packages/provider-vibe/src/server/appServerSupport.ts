@@ -133,7 +133,7 @@ export class VibeRequestUnconfirmedError extends Schema.TaggedError<VibeRequestU
 /** T3's own words for why a mode can't be used, so they may be shown. */
 export class VibeModeUnavailableError extends Schema.TaggedError<VibeModeUnavailableError>()(
   "VibeModeUnavailableError",
-  { detail: Schema.String },
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return this.detail;

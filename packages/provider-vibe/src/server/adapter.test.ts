@@ -446,6 +446,25 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
+  it.effect("refuses a mode when it cannot read the tool rules", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "config/effective/read"
+          ? { error: { code: "method_not_found", message: "Unknown method." } }
+          : undefined,
+      );
+      const runtimePolicy = { ...vibe.runtimePolicy, runtimeMode: "approval-required" as const };
+      expect(
+        yield* Effect.flip(
+          vibe.runtime.resumeThread({ providerThread: vibe.providerThread, runtimePolicy }),
+        ),
+      ).toMatchObject({
+        _tag: "ProviderAdapterThreadInUseError",
+        detail: expect.stringContaining("could not read your Vibe tool settings"),
+      });
+    }),
+  );
+
   it.effect("reloads Vibe's settings only after an edit", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

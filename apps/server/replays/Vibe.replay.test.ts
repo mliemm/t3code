@@ -59,6 +59,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     reply({ runtime: { bypassToolPermissions: false } });
     continue;
   }
+  if (method === "config/effective/read") {
+    // Not in the recording; no tool rule overrides the mode.
+    reply({ config: { tools: {} } });
+    continue;
+  }
   const records = fixture.filter((record) => record.phase === phase && record.method === method);
   if (records.length === 0) reply({});
   for (const record of records) {

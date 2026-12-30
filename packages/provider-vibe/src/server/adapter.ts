@@ -216,6 +216,20 @@ const toolRuleProblem = (
       });
 };
 
+/** The tool rules Vibe applies, or why T3 cannot check them. */
+const readToolRules = (client: VibeClient, sessionId: string) =>
+  client.configEffectiveRead(sessionId).pipe(
+    Effect.map((config) => config.tools),
+    Effect.mapError(
+      (cause) =>
+        new VibeModeUnavailableError({
+          detail:
+            "T3 Code could not read your Vibe tool settings, so it cannot confirm this access mode. Update Vibe, or choose Full access.",
+          cause,
+        }),
+    ),
+  );
+
 interface AdoptionEvent {
   readonly replay: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly startedTurnId?: string | undefined;
@@ -2038,16 +2052,13 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       const problem = vibePermissionProblem(agent, Option.getOrUndefined(response));
       if (problem) return yield* keepsNativeThread(ensureInput, problem);
       // A tool rule can bypass the session's ask policy, so read the rules Vibe applies.
-      const rules =
-        agent.autoApprove || problem !== undefined
-          ? undefined
-          : toolRuleProblem(
-              (yield* attached.client
-                .configEffectiveRead(nativeThreadId)
-                .pipe(Effect.mapError(protocolError))).tools,
-              agent,
-            );
-      if (rules) return yield* keepsNativeThread(ensureInput, rules);
+      if (!agent.autoApprove && problem === undefined) {
+        const rules = yield* readToolRules(attached.client, nativeThreadId).pipe(
+          Effect.map((tools) => toolRuleProblem(tools, agent)),
+          Effect.catch((cause) => Effect.succeed(cause)),
+        );
+        if (rules) return yield* keepsNativeThread(ensureInput, rules);
+      }
       attached.runtimeMode = ensureInput.runtimePolicy.runtimeMode;
       // The settings Vibe just loaded, so a later edit is the only reason to reload them.
       attached.loadedSettings = yield* readSettings(ensureInput.runtimePolicy.cwd);
@@ -2298,16 +2309,13 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             approvalPolicy: agent.autoApprove ? "auto-approve" : agent.agent,
           })
           .pipe(answerWithin("5 seconds"));
-        const problem =
-          vibePermissionProblem(agent, Option.getOrUndefined(response)) ??
-          (agent.autoApprove
-            ? undefined
-            : toolRuleProblem(
-                (yield* connection.client
-                  .configEffectiveRead(sessionId)
-                  .pipe(Effect.mapError(protocolError))).tools,
-                agent,
-              ));
+        let problem = vibePermissionProblem(agent, Option.getOrUndefined(response));
+        if (problem === undefined && !agent.autoApprove) {
+          problem = yield* readToolRules(connection.client, sessionId).pipe(
+            Effect.map((tools) => toolRuleProblem(tools, agent)),
+            Effect.catch((cause) => Effect.succeed(cause)),
+          );
+        }
         const previous = connection.runtimeMode ?? "full-access";
         connection.runtimeMode = runtimeMode;
         if (!problem) return;
