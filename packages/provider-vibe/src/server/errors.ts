@@ -57,6 +57,9 @@ export const keepsNativeThread = (
       });
 };
 
+/** The detail a session open carries when Vibe never answered. */
+export const SESSION_OPEN_TIMEOUT_DETAIL = "Timed out opening the Vibe session.";
+
 /** Maps the failure of `session/start` or `session/resume`. */
 export const sessionOpenError = (
   cause: VibeAppServerError.VibeAppServerError,
@@ -90,7 +93,14 @@ export const sessionOpenError = (
     });
   }
   if (open.resumedThread !== undefined && (open.interactive || unconfirmedRequest(cause))) {
-    return unconfirmed("Vibe did not confirm the session resume.", cause);
+    // A timeout is the one case the user can retry straight away.
+    // A timeout is the one case the user can retry straight away.
+    return unconfirmed(
+      cause._tag === "VibeAppServerProtocolError" && cause.detail === SESSION_OPEN_TIMEOUT_DETAIL
+        ? "Vibe stopped answering. Send the message again."
+        : "Vibe did not confirm the session resume.",
+      cause,
+    );
   }
   return protocolError(
     signInRequired ? new VibeSignInRequiredError() : vibeModelPickError(open.model, cause),

@@ -800,4 +800,25 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       expect(spawnCount()).toBe(2);
     }),
   );
+  it.effect("says Vibe stopped answering when a resume times out", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/resume" ? { hang: true } : undefined,
+      );
+      const resume = yield* vibe.runtime
+        .ensureThread({
+          threadId: vibe.threadId,
+          existingProviderThread: vibe.providerThread,
+          modelSelection: vibe.turnInput(1).modelSelection,
+          runtimePolicy: vibe.runtimePolicy,
+        })
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* vibe.takeRequest("session/resume");
+      yield* TestClock.adjust("30 seconds");
+      const failure = yield* Fiber.join(resume);
+      expect(failure).toMatchObject({
+        detail: "Vibe stopped answering. Send the message again.",
+      });
+    }),
+  );
 });

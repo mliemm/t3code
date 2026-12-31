@@ -127,6 +127,7 @@ import {
   adapterError,
   isCallbackClosed,
   keepsNativeThread,
+  SESSION_OPEN_TIMEOUT_DETAIL,
   sessionOpenError,
   sessionStopped,
   isTurnGone,
@@ -1963,7 +1964,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
               adoption.unconfirmedOpen = "timeout";
               return Effect.fail(
                 new VibeAppServerError.VibeAppServerProtocolError({
-                  detail: "Timed out opening the Vibe session.",
+                  detail: SESSION_OPEN_TIMEOUT_DETAIL,
                 }),
               );
             }),
