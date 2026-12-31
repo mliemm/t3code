@@ -902,6 +902,26 @@ export type IdleCompactionMode = typeof IdleCompactionMode.Type;
 // Keep the mode in `idleCompaction`, but accept strings from older servers.
 const LegacyCompactIdleThreads = Schema.Union([Schema.Boolean, IdleCompactionMode]);
 
+const TurnStallMinutes = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0));
+
+export const TurnStallSettings = Schema.Struct({
+  /** Minutes without progress before the warning appears. */
+  warnAfterMinutes: Schema.optionalKey(TurnStallMinutes),
+  /** Minutes without progress before the run is interrupted. */
+  interruptAfterMinutes: Schema.optionalKey(TurnStallMinutes),
+});
+export type TurnStallSettings = typeof TurnStallSettings.Type;
+
+export const resolveTurnStall = (settings?: TurnStallSettings) => {
+  const warning = settings?.warnAfterMinutes ?? 5;
+  const interrupt = settings?.interruptAfterMinutes ?? 12;
+  return {
+    // Keep a warning ahead of a shortened interrupt threshold.
+    warnAfterMs: (warning < interrupt ? warning : interrupt * (5 / 12)) * 60_000,
+    interruptAfterMs: interrupt * 60_000,
+  };
+};
+
 const INSTANCE_IDLE_COMPACTION_MODES = [
   { value: "default", label: "Use default" },
   ...IDLE_COMPACTION_MODES,
@@ -1658,6 +1678,8 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  /** A running turn that stops making progress is warned, then interrupted. */
+  turnStall: Schema.optionalKey(TurnStallSettings),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -2454,6 +2476,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
+  turnStall: Schema.optionalKey(TurnStallSettings),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),

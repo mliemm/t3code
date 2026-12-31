@@ -9,6 +9,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
+  resolveTurnStall,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
@@ -380,6 +381,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         ),
       );
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "persists independent stall thresholds and preserves the warning before an earlier stop",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* service.updateSettings(
+          yield* decodeServerSettingsPatch({
+            turnStall: { warnAfterMinutes: 3 },
+          }),
+        );
+        yield* service.updateSettings(
+          yield* decodeServerSettingsPatch({
+            turnStall: { interruptAfterMinutes: 6 },
+          }),
+        );
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepEqual(resolveTurnStall(persisted.turnStall), {
+          warnAfterMs: 180_000,
+          interruptAfterMs: 360_000,
+        });
+        assert.isBelow(resolveTurnStall({ interruptAfterMinutes: 2 }).warnAfterMs, 120_000);
+      }).pipe(Effect.provide(layerServerSettings())),
   );
 
   it.effect(

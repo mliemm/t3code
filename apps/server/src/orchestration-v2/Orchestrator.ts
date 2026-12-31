@@ -328,6 +328,7 @@ import {
 } from "./ThreadForkService.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
+import { blocksStallTimer, stallRelevantTypes, type TurnStallObservation } from "./TurnStall.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
@@ -603,7 +604,12 @@ export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
 type RunInterruptCommand = Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }> & {
   readonly allowAlreadySettled?: true;
+  readonly stall?: TurnStallObservation;
 };
+type RunStallWarningCommand = Extract<
+  OrchestrationV2InternalCommand,
+  { readonly type: "run.stall-warning" }
+> & { readonly stall?: TurnStallObservation };
 export type QueuedRunEditCommand = Extract<
   OrchestrationV2Command,
   { readonly type: "queued-run.edit" }
@@ -614,12 +620,19 @@ export type QueuedRunEditCommand = Extract<
 type DispatchCommand =
   | Exclude<
       OrchestrationV2ServerCommand,
-      { readonly type: "run.interrupt" | "queued-run.edit" | "thread.metadata.update" }
+      {
+        readonly type:
+          | "run.interrupt"
+          | "run.stall-warning"
+          | "queued-run.edit"
+          | "thread.metadata.update";
+      }
     >
   | (Extract<OrchestrationV2ServerCommand, { readonly type: "thread.metadata.update" }> & {
       readonly automaticLimitRecovery?: true;
     })
   | RunInterruptCommand
+  | RunStallWarningCommand
   | QueuedRunEditCommand;
 
 /** Chips that are words of the sentence. Rewording it may drop them, unlike something attached. */
@@ -1020,6 +1033,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "prepared-run.retry":
     case "subagent.stop":
     case "run.interrupt":
+    case "run.stall-warning":
     case "run.output.submit":
     case "queued-message.promote-to-steer":
     case "queued-run.start":
@@ -15926,6 +15940,76 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+  const getStalledRun = Effect.fn("Orchestrator.getStalledRun")(function* (
+    command: RunStallWarningCommand | RunInterruptCommand,
+  ) {
+    const { thread, runs, turnItems } = yield* loadProjectionForCommand(
+      command,
+      ["runs", "turnItems"],
+      {
+        runIds: [command.runId],
+        turnItemRunId: command.runId,
+        turnItemTypes: stallRelevantTypes,
+      },
+    );
+    const run = runs[0];
+    const stall = command.stall;
+    if (
+      run?.status !== "running" ||
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      (stall !== undefined && run.activeAttemptId !== stall.attemptId) ||
+      turnItems.some(
+        (item) =>
+          item.type === "run_interrupt_request" ||
+          blocksStallTimer(item) ||
+          (stall !== undefined && DateTime.toEpochMillis(item.updatedAt) > stall.idleSince),
+      )
+    ) {
+      return;
+    }
+    return { thread, run };
+  });
+
+  const dispatchRunStallWarning = Effect.fn("Orchestrator.dispatchRunStallWarning")(function* (
+    command: RunStallWarningCommand,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const target = yield* getStalledRun(command);
+    if (target === undefined) return;
+    const { thread, run } = target;
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId: thread.id,
+      runId: run.id,
+      providerInstanceId: run.providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: idAllocator.derive.runSignalTurnItem({ runId: run.id, signal: command.commandId }),
+        threadId: thread.id,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: yield* nextTurnItemOrdinal({ thread }),
+        type: "system_notice",
+        status: "completed",
+        level: "warning",
+        title: "Turn stalled",
+        message: command.message,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+  });
+
   /** The records `snoozeBlocker` reads: queued runs, the last executed run and open requests. */
   const loadSnoozeRecords = (command: OrchestrationV2ServerCommand) =>
     loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
@@ -20700,7 +20784,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "subagent.stop":
         yield* dispatchSubagentStop(command, events, effects);
         break;
+      case "run.stall-warning":
+        yield* dispatchRunStallWarning(command, events);
+        break;
       case "run.interrupt":
+        if (command.stall !== undefined && (yield* getStalledRun(command)) === undefined) break;
         if (pendingRestartStop !== undefined) {
           yield* markStoppedRun({
             ...pendingRestartStop,
@@ -21101,7 +21189,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request.merge-settlement" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
-          (command.type === "run.interrupt" && command.allowAlreadySettled === true) ||
+          command.type === "run.stall-warning" ||
+          (command.type === "run.interrupt" &&
+            (command.allowAlreadySettled === true || command.stall !== undefined)) ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
