@@ -756,4 +756,48 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
       expect(forked.nativeThreadRef?.nativeId).toBe("native-session-fork-1");
     }),
   );
+  it.effect("closes a Vibe that stops answering while it opens the session", () =>
+    Effect.gen(function* () {
+      let starts = 0;
+      const { spawner, takeRequest, spawnCount } = yield* makeFakeVibeAppServer((method) => {
+        if (method !== "session/start") return undefined;
+        starts += 1;
+        return starts === 1 ? { hang: true } : sessionReply();
+      });
+      const instanceId = ProviderInstanceId.make("vibe");
+      const threadId = ThreadId.make("vibe-thread");
+      const modelSelection = { instanceId, model: "mistral-large" };
+      const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: null,
+      });
+      const adapter = yield* makeVibeAdapter({
+        refreshLimits: Effect.undefined,
+        instanceId,
+        settings: decodeSettings({}),
+        environment: {},
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("session"),
+        modelSelection,
+        runtimePolicy,
+        promptSuggestions: Effect.succeed(false),
+      });
+
+      const first = yield* runtime
+        .ensureThread({ threadId, modelSelection, runtimePolicy })
+        .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+      yield* takeRequest("session/start");
+      yield* TestClock.adjust("30 seconds");
+      yield* Fiber.join(first);
+
+      expect(spawnCount()).toBe(1);
+      // Left running, the stuck process would fail every later message too.
+      const thread = yield* runtime.ensureThread({ threadId, modelSelection, runtimePolicy });
+      expect(thread.nativeThreadRef?.nativeId).toBe("native-session");
+      expect(spawnCount()).toBe(2);
+    }),
+  );
 });

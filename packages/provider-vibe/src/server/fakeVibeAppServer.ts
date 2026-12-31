@@ -213,5 +213,7 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
     responses,
     seenRequests,
     takeRequest,
+    /** How many processes the adapter spawned, so a test can tell a replacement from a reuse. */
+    spawnCount: () => processes.length,
   };
 });
