@@ -46,7 +46,9 @@ const userEntry = (sessionId: string, turnId: string, message: unknown) => ({
 
 type FakeReply =
   | { readonly result: unknown }
-  | { readonly error: { readonly code: string; readonly message: string } }
+  | {
+      readonly error: { readonly code: string; readonly message: string; readonly data?: unknown };
+    }
   /** Leaves the request unanswered, as a server that never got to it would. */
   | { readonly hang: true };
 
@@ -65,7 +67,7 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
     readonly method: string;
     readonly params: Record<string, unknown>;
   }>();
-  const seenRequests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const seenRequests: Array<{ id: unknown; method: string; params: Record<string, unknown> }> = [];
   const encoder = new TextEncoder();
   const frame = (message: object) =>
     encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
@@ -106,7 +108,7 @@ export const makeFakeVibeAppServer = Effect.fn("makeFakeVibeAppServer")(function
               }
               const method = String(message["method"]);
               const params = (message["params"] ?? {}) as Record<string, unknown>;
-              seenRequests.push({ method, params });
+              seenRequests.push({ id: message["id"], method, params });
               if (method === "session/start" || method === "session/resume") {
                 agentConfig = (params["agentConfig"] ?? {}) as typeof agentConfig;
               }

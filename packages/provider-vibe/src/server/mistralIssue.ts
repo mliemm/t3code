@@ -2,6 +2,9 @@
 export function mistralIssue(status: unknown, code: unknown) {
   if (status === 401 || status === 403 || code === "invalid_api_key") return "auth";
   switch (typeof code === "number" ? String(code) : code) {
+    case "model_unauthorized":
+    case "completion_unauthorized":
+      return "auth";
     case "2304":
       return "vibe";
     case "2303":

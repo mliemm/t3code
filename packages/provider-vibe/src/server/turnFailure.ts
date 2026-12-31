@@ -78,6 +78,14 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
   });
 }
 
+/** Vibe wraps the model's own error in the error of a failed `session/compact`. */
+export function vibeCompactionError(cause: unknown): unknown {
+  const data = asRecord(asRecord(asRecord(cause)?.["cause"])?.["data"]);
+  return data?.["reason"] === undefined
+    ? cause
+    : { code: data["reason"], details: data["details"] };
+}
+
 /**
  * Vibe reports a hook's skip or reject, and an answer cut off by a limit, as a completed turn.
  * None of them is an answer, so the turn failed with the reason Vibe stated.

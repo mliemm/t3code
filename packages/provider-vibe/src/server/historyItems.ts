@@ -131,10 +131,13 @@ export const entryTime = (
   return typeof millis === "number" ? Option.getOrNull(DateTime.make(millis)) : null;
 };
 
+const isCompactionEntry = (entry: Record<string, unknown>) =>
+  entry["type"] === "checkpoint" && entry["kind"] === "compaction";
+
 export const isOpenHistoryEntry = (entry: Record<string, unknown>) =>
   entry["type"] === "effect"
     ? !vibeEffectSettled(entry)
-    : (entry["type"] === "message" || entry["type"] === "reasoning") &&
+    : (entry["type"] === "message" || entry["type"] === "reasoning" || isCompactionEntry(entry)) &&
       entry["generationStatus"] === "in_progress";
 
 export const settledHistoryEntry = (
@@ -150,6 +153,14 @@ export const settledHistoryEntry = (
         },
       }
     : { generationStatus: "completed" }),
+  // Vibe has no status for a compaction that its turn ended with.
+  ...(isCompactionEntry(entry) && turn.status !== "completed"
+    ? {
+        settledStatus: turn.status === "interrupted" ? "cancelled" : turn.status,
+        message:
+          turn.status === "failed" ? "Context compaction failed" : "Context compaction stopped",
+      }
+    : {}),
   updatedAt: DateTime.toEpochMillis(turn.completedAt),
 });
 
@@ -196,14 +207,18 @@ export function vibeHistoryTurnItem(
   base: HistoryItemBase,
   entry: Record<string, unknown>,
 ): OrchestrationV2TurnItem | undefined {
-  if (entry["type"] === "checkpoint" && entry["kind"] === "compaction") {
+  if (isCompactionEntry(entry)) {
     const streaming = entry["generationStatus"] === "in_progress";
     const details = asRecord(entry["details"]);
     const beforeTokenCount = details?.["currentContextTokens"];
     const summary = text(details?.["summary"]);
     return {
       ...base,
-      status: streaming ? "running" : asRecord(details?.["error"]) ? "failed" : "completed",
+      status: streaming
+        ? "running"
+        : asRecord(details?.["error"])
+          ? "failed"
+          : (EFFECT_STATUS[String(entry["settledStatus"])] ?? "completed"),
       title: text(entry["message"]) ?? (streaming ? "Compacting context" : "Context compacted"),
       type: "compaction",
       driver: VIBE_PROVIDER,

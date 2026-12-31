@@ -11,10 +11,12 @@ import {
   ProviderSessionId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { knownProviderFailureMessage } from "@t3tools/provider-core/server/failure";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as DateTime from "effect/DateTime";
@@ -26,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { VibeSettings } from "../settings.ts";
 import { makeVibeAdapter } from "./adapter.ts";
@@ -187,6 +190,100 @@ const openFakeVibe = Effect.fn("openFakeVibe")(function* (
 const describeVibe = it.layer(layerTest, { buildPerTest: true });
 
 describeVibe("Vibe adapter against an in-memory app-server", (it) => {
+  it.effect("waits for Vibe to describe images before it accepts a message", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "turn/start" || method === "turn/steer" ? { hang: true } : undefined,
+      );
+      const answerLate = Effect.fn("answerLate")(function* <E>(
+        call: Fiber.Fiber<unknown, E>,
+        method: string,
+        result: unknown,
+      ) {
+        yield* vibe.takeRequest(method);
+        yield* TestClock.adjust("30 seconds");
+        expect(call.pollUnsafe()).toBeUndefined();
+        yield* vibe.send({
+          id: vibe.seenRequests.find((request) => request.method === method)?.id,
+          result,
+        });
+        yield* Fiber.join(call);
+      });
+      const host = yield* ProviderHost.ProviderHost;
+      const fs = yield* FileSystem.FileSystem;
+      const image = {
+        type: "image" as const,
+        id: ChatAttachmentId.make("photo"),
+        name: "photo.png",
+        mimeType: "image/png",
+        sizeBytes: 3,
+      };
+      yield* fs.writeFile(host.resolveAttachmentPath(image)!, new Uint8Array([1, 2, 3]));
+      const input = vibe.turnInput(1);
+      const message = { ...input.message, attachments: [image] };
+
+      const start = yield* vibe.runtime
+        .startTurn({ ...input, message })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* answerLate(start, "turn/start", {
+        turn: { id: "turn-1", sessionId: "native-session", status: "in_progress" },
+      });
+      const { providerTurn } = yield* vibe.takeEvent("provider_turn.updated");
+
+      const steer = yield* vibe.runtime
+        .steerTurn({
+          threadId: vibe.threadId,
+          runId: input.runId,
+          providerThread: vibe.providerThread,
+          providerTurnId: providerTurn.id,
+          message: { ...message, messageId: MessageId.make("steer") },
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* answerLate(steer, "turn/steer", { accepted: true });
+    }),
+  );
+
+  it.effect("shows that a manual compaction failed", () =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/compact"
+          ? { error: { code: "compaction_failed", message: "Context compaction failed" } }
+          : undefined,
+      );
+      yield* vibe.runtime.compactThread!(vibe.turnInput(1));
+      const running = (yield* vibe.takeEvent("turn_item.updated")).turnItem;
+      expect(running).toMatchObject({ type: "compaction", status: "running" });
+      const ended = (yield* vibe.takeEvent("turn_item.updated")).turnItem;
+      expect(ended).toMatchObject({ id: running.id, type: "compaction", status: "failed" });
+      expect(ended.completedAt).not.toBeNull();
+    }),
+  );
+
+  it.effect.each([
+    ["model_unauthorized", { reason: "rejected" }, "console.mistral.ai/api-keys"],
+    ["model_billing_denied", { httpStatus: 402 }, "organization/billing"],
+    ["model_stream_failed", { httpStatus: 503 }, "HTTP 503"],
+  ] as const)("says why a manual compaction failed (%s)", ([reason, details, message]) =>
+    Effect.gen(function* () {
+      const vibe = yield* openFakeVibe((method) =>
+        method === "session/compact"
+          ? {
+              error: {
+                code: "compaction_failed",
+                message: `Context compaction failed: ${reason}`,
+                data: { reason, details },
+              },
+            }
+          : undefined,
+      );
+      yield* vibe.runtime.compactThread!(vibe.turnInput(1));
+      expect(yield* vibe.takeEvent("turn.terminal")).toMatchObject({
+        status: "failed",
+        failure: { message: expect.stringContaining(message) },
+      });
+    }),
+  );
+
   it.effect("publishes a question card, returns the answer, and resolves the card", () =>
     Effect.gen(function* () {
       const vibe = yield* openFakeVibe();

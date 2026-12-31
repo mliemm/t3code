@@ -117,6 +117,7 @@ import { makeVibeTurnInstructions } from "./turnInstructions.ts";
 import {
   FAILURE_ITEM_ORDINAL,
   makeVibeProviderRetries,
+  vibeCompactionError,
   vibeStatedReasonFailure,
   vibeTurnFailure,
   type ProviderRetry,
@@ -290,6 +291,13 @@ interface AdapterState {
   >;
   steering: number;
 }
+
+/**
+ * How long Vibe may take to accept a message. When the chosen model has no vision, Vibe first has
+ * another model describe the images, and answers only after that.
+ */
+const messageTimeout = (images: ReadonlyArray<unknown>) =>
+  images.length > 0 ? "3 minutes" : "10 seconds";
 
 export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
   options: VibeAdapterOptions,
@@ -2599,7 +2607,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         .pipe(
           Effect.map(({ turn }) => turn),
           Effect.timeoutOrElse({
-            duration: "10 seconds",
+            duration: messageTimeout(message.images),
             orElse: () =>
               Effect.fail(
                 new VibeAppServerError.VibeAppServerProtocolError({
@@ -2666,7 +2674,12 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         const sessionId = sessionIdOf() ?? previousSessionId;
         yield* onNotification("turn/failed", {
           sessionId,
-          turn: { id: nativeTurnId, sessionId, status: "failed", error: outcome.failure },
+          turn: {
+            id: nativeTurnId,
+            sessionId,
+            status: "failed",
+            error: vibeCompactionError(outcome.failure),
+          },
         });
         return;
       }
@@ -2795,7 +2808,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
             expectedTurnId: activeTurn.nativeTurnId,
             message: [{ type: "text", text: message.text }, ...message.images],
           })
-          .pipe(Effect.timeoutOption("10 seconds"), Effect.result);
+          .pipe(Effect.timeoutOption(messageTimeout(message.images)), Effect.result);
         if (delivery._tag === "Failure" && !unconfirmedRequest(delivery.failure)) {
           const cause = delivery.failure;
           if (isTurnGone(cause)) {
