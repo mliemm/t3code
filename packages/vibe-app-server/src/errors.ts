@@ -30,11 +30,15 @@ export class VibeAppServerTerminatedError extends Schema.TaggedError<VibeAppServ
   "VibeAppServerTerminatedError",
   {
     exitCode: Schema.NullOr(Schema.Number),
+    /** Set when a signal ended the process, which an out-of-memory kill does. */
+    signal: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
   override get message(): string {
-    return `vibe-app-server exited (code ${this.exitCode ?? "unknown"}).`;
+    return this.signal
+      ? `vibe-app-server was killed by ${this.signal}.`
+      : `vibe-app-server exited (code ${this.exitCode ?? "unknown"}).`;
   }
 }
 

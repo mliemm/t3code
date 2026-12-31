@@ -481,10 +481,14 @@ export const makeChildProcessClient = Effect.fn(
       ),
     stderr: () => Sink.drain,
   });
-  const processExit = handle.exitCode.pipe(
-    Effect.map(
-      (code): VibeError.VibeAppServerError =>
-        new VibeError.VibeAppServerTerminatedError({ exitCode: Number(code) }),
+  const processExit = handle.exitStatus.pipe(
+    Effect.map((status): VibeError.VibeAppServerError =>
+      status._tag === "Signaled"
+        ? new VibeError.VibeAppServerTerminatedError({
+            exitCode: null,
+            signal: status.signal,
+          })
+        : new VibeError.VibeAppServerTerminatedError({ exitCode: Number(status.code) }),
     ),
     Effect.catchCause((cause): Effect.Effect<VibeError.VibeAppServerError> =>
       Effect.succeed(new VibeError.VibeAppServerTerminatedError({ exitCode: null, cause })),
