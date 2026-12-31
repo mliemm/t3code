@@ -1,13 +1,13 @@
 import { NodeId, type RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { parseGoalCommand } from "@t3tools/contracts/orchestrationV2";
-import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type {
   OrchestrationV2ProviderSession,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   refuseVibeCallback,
   vibeApprovalResult,
@@ -36,6 +36,7 @@ import * as VibeAppServer from "@t3tools/vibe-app-server/client";
 import * as VibeAppServerError from "@t3tools/vibe-app-server/errors";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -178,8 +179,6 @@ interface VibeConnection {
   readonly interactive: boolean;
   readonly canInspectStoredSession: boolean;
   pristine?: boolean;
-  /** The most access Vibe may have, counting a looser mode it did not confirm. */
-  runtimeMode?: RuntimeMode;
   readonly client: VibeClient;
   readonly scope: Scope.Closeable;
   closing: boolean;
@@ -327,6 +326,7 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         ...options.environment,
         ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
         T3CODE_THREAD_ID: input.threadId,
+        [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
       },
       yield* mcpSessions.read(input.threadId),
     );
@@ -2073,7 +2073,6 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
         );
         if (rules) return yield* keepsNativeThread(ensureInput, rules);
       }
-      attached.runtimeMode = ensureInput.runtimePolicy.runtimeMode;
       // The settings Vibe just loaded, so a later edit is the only reason to reload them.
       attached.loadedSettings = yield* readSettings(ensureInput.runtimePolicy.cwd);
       const reportedCwd = started.state.session.cwd;
@@ -2310,41 +2309,6 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       });
       return { text: message, images };
     });
-
-    const applyRuntimeMode: ProviderAdapter.ProviderAdapterSessionRuntime["applyRuntimeMode"] =
-      Effect.fn("VibeAdapter.applyRuntimeMode")(function* ({ providerThread, runtimeMode }) {
-        const sessionId = connection.attachedSessionId;
-        if (sessionId === undefined || sessionId !== providerThread.nativeThreadRef?.nativeId)
-          return;
-        const agent = vibeAgentForRuntimeMode(runtimeMode);
-        const response = yield* connection.client
-          .request("session/approvalPolicy/update", {
-            sessionId,
-            approvalPolicy: agent.autoApprove ? "auto-approve" : agent.agent,
-          })
-          .pipe(answerWithin("5 seconds"));
-        let problem = vibePermissionProblem(agent, Option.getOrUndefined(response));
-        if (problem === undefined && !agent.autoApprove) {
-          problem = yield* readToolRules(connection.client, sessionId).pipe(
-            Effect.map((tools) => toolRuleProblem(tools, agent)),
-            Effect.catch((cause) => Effect.succeed(cause)),
-          );
-        }
-        const previous = connection.runtimeMode ?? "full-access";
-        connection.runtimeMode = runtimeMode;
-        if (!problem) return;
-        // Without a looser mode Vibe only asks more than needed. Reopening the session for the next
-        // turn applies it, or tells the user why Vibe refuses.
-        if (!isRuntimeModeAbove(previous, runtimeMode)) {
-          connection.toolsFingerprint = undefined;
-          return yield* Effect.logWarning(problem.message);
-        }
-        // Without a stricter one, work could go on with more access than T3 shows.
-        yield* Deferred.fail(
-          termination,
-          unconfirmed("Stopped Vibe because it did not confirm the new permission mode.", problem),
-        );
-      });
 
     /** Shows, clears, pauses or starts the session's native goal. Only starting one runs a turn. */
     const runGoalCommand = Effect.fn("VibeAdapter.runGoalCommand")(function* (
@@ -3485,7 +3449,6 @@ export const makeVibeAdapter = Effect.fn("makeVibeAdapter")(function* (
       interruptTurn: stopTurn,
       stopSubagent,
       awaitBackgroundTasks,
-      applyRuntimeMode,
       hasPendingBackgroundWork: Effect.sync(() => !connection.closing && hasBackgroundWork()),
       // The catalog's window answers before the first turn, which a handoff needs.
       getModelContextWindow: (modelSelection) => options.getContextWindow?.(modelSelection.model),

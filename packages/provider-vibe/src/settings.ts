@@ -5,31 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const VIBE_DEFAULT_BINARY = "vibe-app-server";
-export const DEFAULT_VIBE_LOCAL_MODEL_ID = "devstral-small-2";
-
-export const VIBE_MODEL_ENVIRONMENT_VARIABLES = ["VIBE_PROVIDERS", "VIBE_MODELS"] as const;
-
-/** Vibe resolves these setting names case-insensitively on every platform. */
-export function vibeModelEnvironmentVariableKey(name: string): string {
-  const upper = name.toUpperCase();
-  return VIBE_MODEL_ENVIRONMENT_VARIABLES.some((variable) => variable === upper) ? upper : name;
-}
-
 const AUTO_COMPACT_THRESHOLD_PATTERN = /^(?:|[1-9]\d{4,5}|1000000)$/;
-
-const localModelField = (title: string, description: string, defaultValue: string) =>
-  TrimmedString.pipe(
-    Schema.withDecodingDefault(Effect.succeed(defaultValue)),
-    Schema.annotateKey({
-      title,
-      description,
-      providerSettingsForm: {
-        placeholder: defaultValue,
-        clearWhenEmpty: "omit",
-        visibleWhen: { field: "localModelEnabled", values: ["true"] },
-      },
-    }),
-  );
 
 export const VibeSettings = makeProviderSettingsSchema(
   {
@@ -43,25 +19,6 @@ export const VibeSettings = makeProviderSettingsSchema(
         description: "Program to run, as a name or a full path.",
         providerSettingsForm: { placeholder: VIBE_DEFAULT_BINARY, clearWhenEmpty: "omit" },
       }),
-    ),
-    localModelEnabled: Schema.Boolean.pipe(
-      Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({
-        title: "Use a local model",
-        description:
-          "Point Vibe's local model option at an OpenAI-compatible server such as vLLM, Ollama, LM Studio, or llama.cpp.",
-        providerSettingsForm: { control: "switch" },
-      }),
-    ),
-    localModelBaseUrl: localModelField(
-      "Local API URL",
-      "OpenAI-compatible endpoint. vLLM commonly uses port 8000; Ollama normally uses port 11434.",
-      "http://127.0.0.1:11434/v1",
-    ),
-    localModelId: localModelField(
-      "Local model ID",
-      "Model ID exposed by your server, for example mistralai/Devstral-Small-2-24B-Instruct-2512 or an Ollama model name.",
-      DEFAULT_VIBE_LOCAL_MODEL_ID,
     ),
     autoCompactThreshold: TrimmedString.check(
       Schema.isPattern(AUTO_COMPACT_THRESHOLD_PATTERN),
@@ -79,13 +36,7 @@ export const VibeSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: [
-      "binaryPath",
-      "autoCompactThreshold",
-      "localModelEnabled",
-      "localModelBaseUrl",
-      "localModelId",
-    ],
+    order: ["binaryPath", "autoCompactThreshold"],
   },
 );
 export type VibeSettings = typeof VibeSettings.Type;

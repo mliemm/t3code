@@ -12,7 +12,6 @@ import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestra
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type {
   ProviderApprovalDecision,
-  RuntimeMode,
   ProviderUserInputAnswers,
 } from "@t3tools/contracts/providerPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -100,11 +99,6 @@ export interface ApplyModelSelectionCallView extends CallViewBase {
   readonly model: string;
 }
 
-export interface ApplyRuntimeModeCallView extends CallViewBase {
-  readonly providerThreadId: ProviderThreadId;
-  readonly runtimeMode: RuntimeMode;
-}
-
 export interface ApplyThreadTitleCallView extends CallViewBase {
   readonly providerThreadId: ProviderThreadId;
   readonly title: string;
@@ -150,7 +144,6 @@ export interface ProviderOpSpec {
     readonly view: ApplyModelSelectionCallView;
     readonly reply: never;
   };
-  readonly applyRuntimeMode: { readonly view: ApplyRuntimeModeCallView; readonly reply: never };
   readonly applyThreadTitle: { readonly view: ApplyThreadTitleCallView; readonly reply: never };
   readonly forkThread: {
     readonly view: ForkThreadCallView;
@@ -205,7 +198,6 @@ export const makeProviderOps = (instanceId?: ProviderInstanceId): ProviderOps =>
     respondToRuntimeRequest: op("respondToRuntimeRequest"),
     rollbackThread: op("rollbackThread"),
     applyModelSelection: op("applyModelSelection"),
-    applyRuntimeMode: op("applyRuntimeMode"),
     applyThreadTitle: op("applyThreadTitle"),
     forkThread: op("forkThread"),
     stopSubagent: op("stopSubagent"),

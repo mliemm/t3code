@@ -6,12 +6,7 @@ import {
   ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
-import {
-  DEFAULT_VIBE_LOCAL_MODEL_ID,
-  VIBE_DEFAULT_BINARY,
-  vibeModelEnvironmentVariableKey,
-  type VibeSettings,
-} from "../settings.ts";
+import { VIBE_DEFAULT_BINARY, type VibeSettings } from "../settings.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -166,60 +161,16 @@ export const vibeModelPickError = (model: string, cause: unknown): unknown => {
     : cause;
 };
 
-type VibeAppServerSettings = Pick<
-  VibeSettings,
-  "binaryPath" | "localModelEnabled" | "localModelBaseUrl" | "localModelId"
->;
-
 export const resolveVibeInstanceEnvironment: typeof mergeProviderInstanceEnvironment = (
   environment: ProviderInstanceEnvironment | undefined,
   hostEnvironment = process.env,
 ) =>
   mergeProviderInstanceEnvironment(
-    environment?.map((variable) => ({
-      ...variable,
-      name: vibeModelEnvironmentVariableKey(variable.name),
-    })),
+    environment,
     Object.fromEntries(
-      Object.entries(hostEnvironment)
-        // A key or home inherited from the server would override the instance's own login and
-        // settings, so only the instance's variables reach Vibe.
-        .filter(([name]) => !/^(?:MISTRAL_API_KEY$|VIBE_)/iu.test(name))
-        .map(([name, value]) => [vibeModelEnvironmentVariableKey(name), value]),
+      Object.entries(hostEnvironment).filter(([name]) => name.toUpperCase() !== "MISTRAL_API_KEY"),
     ),
   ).pipe(Effect.flatMap((merged) => withVendorCliInstallPath(merged)));
-
-function buildVibeEnvironment(
-  settings: VibeAppServerSettings | null | undefined,
-  environment?: NodeJS.ProcessEnv,
-): NodeJS.ProcessEnv | undefined {
-  if (!settings?.localModelEnabled) return environment;
-  const apiBase = settings.localModelBaseUrl.trim() || "http://127.0.0.1:11434/v1";
-  const model = settings.localModelId.trim() || DEFAULT_VIBE_LOCAL_MODEL_ID;
-  return {
-    ...environment,
-    VIBE_PROVIDERS: JSON.stringify([
-      {
-        name: "local",
-        api_base: apiBase,
-        api_style: "openai",
-        backend: "generic",
-        api_key_env_var: "",
-      },
-    ]),
-    VIBE_MODELS: JSON.stringify([
-      {
-        name: model,
-        provider: "local",
-        alias: "local",
-        input_price: 0,
-        output_price: 0,
-      },
-    ]),
-    // Without a Mistral key, Vibe refuses to open a session on its own default model.
-    VIBE_ACTIVE_MODEL: "local",
-  };
-}
 
 export function resolveVibeModelId(model: string | null | undefined): string {
   return model?.trim() || DEFAULT_VIBE_MODEL;
@@ -359,7 +310,7 @@ export const withoutVibeServers = (environment: NodeJS.ProcessEnv): NodeJS.Proce
 });
 
 interface VibeAppServerSpawnInput {
-  readonly settings: VibeAppServerSettings | null | undefined;
+  readonly settings: Pick<VibeSettings, "binaryPath"> | null | undefined;
   /** The session's cwd: the thread's checkout when it owns a worktree. */
   readonly cwd: string;
   readonly environment: NodeJS.ProcessEnv | undefined;
@@ -376,7 +327,7 @@ export const spawnVibeAppServer = Effect.fn("VibeAppServerSupport.spawnVibeAppSe
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const command = input.settings?.binaryPath || VIBE_DEFAULT_BINARY;
-  const env = buildVibeEnvironment(input.settings, input.environment);
+  const env = input.environment;
   const child = yield* spawner
     .spawn(
       ChildProcess.make(command, [], {

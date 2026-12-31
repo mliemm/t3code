@@ -10,14 +10,10 @@ import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
 import {
-  MISTRAL_USAGE_URL,
-  VIBE_USAGE_LIMIT_CODE,
-  VIBE_RATE_LIMIT_CODE,
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
-import { ensureLocalApi } from "../../localApi";
-import { ExternalLinkIcon, GaugeIcon } from "lucide-react";
+import { GaugeIcon } from "lucide-react";
 import { useState } from "react";
 import { useDeadlinePassed } from "../../hooks/useDeadline";
 import { OpenAI } from "../Icons";
@@ -100,8 +96,6 @@ function usageLimitRecoveryBannerItem(
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
-  const vibeLimit = errorCode === VIBE_USAGE_LIMIT_CODE;
-  const throttled = errorCode === VIBE_RATE_LIMIT_CODE;
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions = canSchedule ? (
@@ -128,34 +122,9 @@ function usageLimitRecoveryBannerItem(
       variant: "warning",
       group: "environment",
       icon: <GaugeIcon />,
-      title: vibeLimit ? (
-        <span className="inline-flex max-w-full flex-col align-top">
-          <span className="truncate">{resolve(msg("Vibe usage limit reached"))}</span>
-          <span className="truncate font-normal leading-4 text-muted-foreground">
-            {resetDescription}
-          </span>
-        </span>
-      ) : throttled ? (
-        resolve(msg("Vibe is rate limited. Try again shortly."))
-      ) : (
-        resolve(msg("Usage limit reached"))
-      ),
-      description: throttled || vibeLimit ? undefined : resetDescription,
-      actions: vibeLimit ? (
-        <>
-          {recoveryActions}
-          <Button
-            size="xs"
-            variant="ghost"
-            onClick={() => void ensureLocalApi().shell.openExternal(MISTRAL_USAGE_URL)}
-          >
-            <T>Manage usage</T>
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </Button>
-        </>
-      ) : (
-        recoveryActions
-      ),
+      title: resolve(msg("Usage limit reached")),
+      description: resetDescription,
+      actions: recoveryActions,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.

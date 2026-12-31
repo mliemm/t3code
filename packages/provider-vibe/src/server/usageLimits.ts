@@ -13,7 +13,6 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { MISTRAL_USAGE_URL, VIBE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 
 // A retry needs every exhausted window to reopen. A missing reset still blocks usage.
 function exhaustedVibeAllowance(limits: ServerProviderUsageLimits | undefined, now: number) {
@@ -53,7 +52,7 @@ export function accountViewToUsageLimits(
         message:
           "Vibe did not report an allowance. Check API usage and spending limits in Mistral.",
       }),
-      externalUsage: { label: "Mistral usage", url: MISTRAL_USAGE_URL },
+      externalUsage: { label: "Mistral usage", url: "https://console.mistral.ai/usage" },
     };
   }
   const payAsYouGo = budget.paygEnabled === true;
@@ -91,7 +90,8 @@ export const withVibeAllowanceReset = (
   if (
     event.type !== "turn.terminal" ||
     event.status !== "failed" ||
-    event.failure.class !== "usage_limit" ||
+    // Mistral can answer a used-up allowance with a plain rate limit.
+    (event.failure.class !== "usage_limit" && event.failure.code !== "vibe_rate_limit") ||
     !refreshLimits
   )
     return Effect.succeed(event);
@@ -103,7 +103,7 @@ export const withVibeAllowanceReset = (
       ...event,
       failure: makeProviderFailure({
         class: "usage_limit",
-        code: VIBE_USAGE_LIMIT_CODE,
+        code: "vibe_usage_limit",
         message: "Vibe usage limit reached.",
         resetAt: allowance.resetAt,
       }),

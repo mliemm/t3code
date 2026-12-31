@@ -25,7 +25,6 @@ import * as EventSink from "./EventSink.ts";
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
-import * as RuntimePolicy from "./RuntimePolicy.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -80,16 +79,6 @@ export interface ProviderTurnControlServiceV2Shape {
     | ProviderSessionManager.ProviderSessionManagerV2Error
     | ProviderAdapter.ProviderAdapterError
   >;
-  /** Applies the thread's current mode. A provider thread that is not live gets it when its next turn starts. */
-  readonly applyRuntimeMode: (input: {
-    readonly threadId: ThreadId;
-  }) => Effect.Effect<
-    void,
-    | RuntimePolicy.RuntimePolicyV2Error
-    | ProjectionStore.ProjectionStoreV2Error
-    | ProviderSessionManager.ProviderSessionManagerV2Error
-    | ProviderAdapter.ProviderAdapterError
-  >;
   /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
   readonly applyThreadTitle: (input: {
     readonly threadId: ThreadId;
@@ -122,7 +111,6 @@ export const layer: Layer.Layer<
   | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
-  | RuntimePolicy.RuntimePolicyV2
 > = Layer.effect(
   ProviderTurnControlServiceV2,
   Effect.gen(function* () {
@@ -130,7 +118,6 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -252,22 +239,6 @@ export const layer: Layer.Layer<
       );
     });
 
-    const activeProvider = Effect.fn("ProviderTurnControlService.activeProvider")(function* (
-      threadId: ThreadId,
-    ) {
-      const { thread, providerThreads } = yield* projections.getThreadRecords(threadId, [
-        "providerThreads",
-      ]);
-      const providerThread = providerThreads.find(
-        (candidate) => candidate.id === thread.activeProviderThreadId,
-      );
-      if (!providerThread?.providerSessionId) return undefined;
-      const session = yield* sessions.get(providerThread.providerSessionId);
-      return Option.isNone(session)
-        ? undefined
-        : { thread, providerThread, session: session.value };
-    });
-
     return ProviderTurnControlServiceV2.of({
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
@@ -290,25 +261,16 @@ export const layer: Layer.Layer<
         },
       ),
       applyThreadTitle: Effect.fn("ProviderTurnControlService.applyThreadTitle")(function* (input) {
-        const active = yield* activeProvider(input.threadId);
-        if (active?.session.applyThreadTitle === undefined) return;
-        yield* active.session.applyThreadTitle({
-          providerThread: active.providerThread,
-          title: input.title,
-        });
-      }),
-      applyRuntimeMode: Effect.fn("ProviderTurnControlService.applyRuntimeMode")(function* (input) {
-        const active = yield* activeProvider(input.threadId);
-        if (active?.session.applyRuntimeMode === undefined) return;
-        const { runtimeMode } = yield* runtimePolicy.resolve({
-          thread: active.thread,
-          modelSelection: active.thread.modelSelection,
-          includeWorkspace: false,
-        });
-        yield* active.session.applyRuntimeMode({
-          providerThread: active.providerThread,
-          runtimeMode,
-        });
+        const { thread, providerThreads } = yield* projections.getThreadRecords(input.threadId, [
+          "providerThreads",
+        ]);
+        const providerThread = providerThreads.find(
+          (candidate) => candidate.id === thread.activeProviderThreadId,
+        );
+        if (!providerThread?.providerSessionId) return;
+        const session = yield* sessions.get(providerThread.providerSessionId);
+        if (Option.isNone(session) || session.value.applyThreadTitle === undefined) return;
+        yield* session.value.applyThreadTitle({ providerThread, title: input.title });
       }),
       interrupt: Effect.fn("ProviderTurnControlService.interrupt")(
         function* (input) {

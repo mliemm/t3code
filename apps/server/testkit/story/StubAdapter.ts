@@ -39,6 +39,7 @@ export interface StoryProviderConfig {
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
+  readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
   readonly rollbackKeepsBackgroundWork?: true;
@@ -193,6 +194,7 @@ export const make = (input: {
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }
           : {}),
@@ -335,10 +337,6 @@ export const make = (input: {
               modelSelection,
               model: modelSelection.model,
             })
-            .pipe(Effect.asVoid),
-        applyRuntimeMode: ({ providerThread, runtimeMode }) =>
-          calls
-            .suspend("applyRuntimeMode", { ...threadOf(providerThread), runtimeMode })
             .pipe(Effect.asVoid),
         applyThreadTitle: ({ providerThread, title }) =>
           calls

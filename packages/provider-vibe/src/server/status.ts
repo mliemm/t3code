@@ -1,11 +1,7 @@
 import type { ModelCapabilities } from "@t3tools/contracts/model";
 import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProviderAuth, ServerProviderModel } from "@t3tools/contracts/server";
-import {
-  DEFAULT_VIBE_LOCAL_MODEL_ID,
-  VIBE_DEFAULT_BINARY,
-  type VibeSettings,
-} from "../settings.ts";
+import { VIBE_DEFAULT_BINARY, type VibeSettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Digest from "effect/crypto/Digest";
@@ -45,12 +41,10 @@ const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
   optionDescriptors: [],
 });
 
-const fallbackModelsFor = (settings: VibeSettings): ReadonlyArray<ServerProviderModel> => [
+const FALLBACK_MODELS: ReadonlyArray<ServerProviderModel> = [
   {
-    slug: settings.localModelEnabled ? "local" : DEFAULT_VIBE_MODEL,
-    name: settings.localModelEnabled
-      ? settings.localModelId.trim() || DEFAULT_VIBE_LOCAL_MODEL_ID
-      : "Mistral Large 4",
+    slug: DEFAULT_VIBE_MODEL,
+    name: "Mistral Large 4",
     isCustom: false,
     isDefault: true,
     capabilities: EMPTY_CAPABILITIES,
@@ -148,7 +142,7 @@ export const buildInitialVibeProviderSnapshot = Effect.fn(
 )(function* (settings: VibeSettings) {
   const checkedAt = yield* Effect.map(DateTime.now, DateTime.formatIso);
   const models = providerModelsFromSettings(
-    fallbackModelsFor(settings),
+    FALLBACK_MODELS,
     settings.customModels,
     EMPTY_CAPABILITIES,
   );
@@ -264,10 +258,9 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
   probeCwd: string,
 ): Effect.fn.Return<VibeProbeResult, never, ChildProcessSpawner.ChildProcessSpawner> {
   let version: string | null = null;
-  const fallbackModels = fallbackModelsFor(settings);
   const fallback = (message: string, installed = true): VibeProbeResult => ({
     version,
-    models: fallbackModels,
+    models: FALLBACK_MODELS,
     installed,
     message,
   });
@@ -338,11 +331,7 @@ const probeVibeAppServer = Effect.fn("VibeStatus.probeVibeAppServer")(function* 
           return {
             version,
             smartApprove,
-            models: vibeModelsFromConfig(
-              // Vibe's own default needs a Mistral key, which a local setup may not have.
-              settings.localModelEnabled ? { ...config, defaultModelAlias: "local" } : config,
-              fallbackModels,
-            ),
+            models: vibeModelsFromConfig(config, FALLBACK_MODELS),
             installed: true,
             account,
             contextWindows: vibeContextWindows(config),

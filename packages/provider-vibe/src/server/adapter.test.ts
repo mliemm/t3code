@@ -350,59 +350,6 @@ describeVibe("Vibe adapter against an in-memory app-server", (it) => {
     }),
   );
 
-  it.effect.each([true, false])(
-    "applies a stricter mode while Vibe works, or ends the session (confirmed: %s)",
-    (confirmed) =>
-      Effect.gen(function* () {
-        let confirms = confirmed;
-        const vibe = yield* openFakeVibe((method, params) =>
-          method !== "session/approvalPolicy/update"
-            ? undefined
-            : confirms
-              ? {
-                  result: {
-                    runtime: {
-                      bypassToolPermissions: false,
-                      activeApprovalPolicy: { name: params["approvalPolicy"] },
-                    },
-                  },
-                }
-              : { error: { code: "method_not_found", message: "Unknown method" } },
-        );
-        yield* vibe.runtime.startTurn(vibe.turnInput(1));
-        const ended = yield* Effect.forkChild(Effect.exit(Stream.runDrain(vibe.runtime.events)), {
-          startImmediately: true,
-        });
-        yield* vibe.runtime.applyRuntimeMode!({
-          providerThread: vibe.providerThread,
-          runtimeMode: "approval-required",
-        });
-        expect(yield* vibe.takeRequest("session/approvalPolicy/update")).toEqual({
-          sessionId: "native-session",
-          approvalPolicy: "ask",
-        });
-        if (confirmed) {
-          // An unconfirmed looser mode only leaves Vibe asking, so the work goes on.
-          confirms = false;
-          yield* vibe.runtime.applyRuntimeMode!({
-            providerThread: vibe.providerThread,
-            runtimeMode: "full-access",
-          });
-          expect(yield* vibe.takeRequest("session/approvalPolicy/update")).toMatchObject({
-            approvalPolicy: "auto-approve",
-          });
-          expect(ended.pollUnsafe()).toBeUndefined();
-          // The next turn reopens the session, which applies the mode or explains the refusal.
-          yield* vibe.notify("turn/completed", { turn: { id: "turn-1", status: "completed" } });
-          yield* vibe.takeEvent("turn.terminal");
-          yield* vibe.runtime.startTurn(vibe.turnInput(2));
-          expect(yield* vibe.takeRequest("session/resume")).toMatchObject({
-            agentConfig: { autoApprove: true },
-          });
-        } else expect((yield* Fiber.join(ended))._tag).toBe("Failure");
-      }),
-  );
-
   it.effect("answers a registered child session's approval through that session", () =>
     Effect.gen(function* () {
       const vibe = yield* openFakeVibe((method) =>

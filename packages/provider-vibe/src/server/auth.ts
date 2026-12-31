@@ -43,7 +43,7 @@ export const makeVibeAuth = Effect.fn("makeVibeAuth")(function* (input: {
   onChanged: Effect.Effect<void>;
 }) {
   const { instanceId, environment, settings, onChanged } = input;
-  if (settings.localModelEnabled || environment.MISTRAL_API_KEY?.trim()) return undefined;
+  if (environment.MISTRAL_API_KEY?.trim()) return undefined;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const path = yield* Path.Path;
   const home = yield* HostProcess.HomeDirectory;

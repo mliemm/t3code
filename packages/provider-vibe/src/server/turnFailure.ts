@@ -7,7 +7,6 @@ import {
   makeProviderFailure,
   makeProviderRetryTurnItem,
 } from "@t3tools/provider-core/server/failure";
-import { VIBE_RATE_LIMIT_CODE, VIBE_USAGE_LIMIT_CODE } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -53,10 +52,11 @@ export function vibeTurnFailure(error: unknown): ReturnType<typeof makeProviderF
     });
   }
   if (code === "usage_limit" || issue === "vibe" || code === "rate_limit" || issue === "throttle") {
+    // A rate limit clears within minutes, so it is not shown as a used-up plan.
     const throttled = issue !== "vibe" && code !== "usage_limit";
     return makeProviderFailure({
-      class: "usage_limit",
-      code: throttled ? VIBE_RATE_LIMIT_CODE : VIBE_USAGE_LIMIT_CODE,
+      class: throttled ? "provider_error" : "usage_limit",
+      code: throttled ? "vibe_rate_limit" : "vibe_usage_limit",
       message: MISTRAL_ISSUE_MESSAGES[throttled ? "throttle" : "vibe"],
     });
   }

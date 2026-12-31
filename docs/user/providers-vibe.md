@@ -5,15 +5,13 @@
 3. Sign in from the same page. You can finish in a browser on any device. If you already signed in with `vibe` in a terminal, T3 Code uses that login. To use a Mistral API key instead, choose **Use API key**.
 4. Choose a Vibe model in the composer. Models that offer different thinking levels also show a **Thinking** control.
 
-To use a local model, enable **Use a local model** and enter the OpenAI-compatible API URL and model ID. You don't need a Mistral account for it, and new threads use it unless you pick another model. On a remote environment, `localhost` means the remote computer.
-
 Vibe shortens a long conversation on its own before the model's context runs out. To make it do so earlier or later, set **Auto-compact after** to a number of tokens from `10000` to `1000000`. If the model can't use that number, Vibe uses the closest one it can. This applies only to T3 Code threads and doesn't change your Vibe config.
 
 ## Working in a thread
 
 If `bypass_tool_permissions` is on in your Vibe settings, Vibe never asks for approval. T3 Code then only runs Vibe with **Full access**, because the other modes would not hold.
 
-You can change the permission mode while Vibe works, and it applies to the current turn and its subagents. A question that is already open still needs your answer. If Vibe can't confirm a stricter mode, T3 Code ends the session so work never continues with more access than you chose.
+A permission mode you change while Vibe works applies from your next message. To apply a stricter one right away, press **Stop** first.
 
 A message you send while Vibe works stays pending until Vibe reads it. If the turn fails first, T3 Code sends the message as the next turn. If you press Stop first, it asks you to send it again if you still need it.
 
