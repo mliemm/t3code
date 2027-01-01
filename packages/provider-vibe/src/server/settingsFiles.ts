@@ -16,7 +16,7 @@ export function withoutInheritedVibeEnvironment(environment: NodeJS.ProcessEnv):
   return next;
 }
 
-export const resolveVibeHome = Effect.fnUntraced(function* (environment: NodeJS.ProcessEnv) {
+const resolveVibeHome = Effect.fnUntraced(function* (environment: NodeJS.ProcessEnv) {
   const path = yield* Path.Path;
   // Python's Path.home() ignores HOME on Windows.
   const windows = (yield* HostProcess.Platform) === "win32";

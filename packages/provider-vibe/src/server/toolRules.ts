@@ -21,7 +21,7 @@ type ToolRule = {
  * A rule must start with something literal: a command, or a path's first directory. Vibe matches
  * relative file globs against absolute paths, so "*.md" covers the whole disk.
  */
-export function isBoundedToolRule(rule: string, tool: string) {
+function isBoundedToolRule(rule: string, tool: string) {
   // Vibe saves these when the user always allows a path, and compares them literally.
   const [grant, scope] = /^vibe-path(?:-read)?:([a-z_]+):/.exec(rule) ?? [];
   if (scope === "exact") return true;

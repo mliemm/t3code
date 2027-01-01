@@ -1,7 +1,7 @@
 import type { RunAttemptId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 
-export const turnProgressTypes = [
+const turnProgressTypes = [
   "assistant_message",
   "command_execution",
   "dynamic_tool",
