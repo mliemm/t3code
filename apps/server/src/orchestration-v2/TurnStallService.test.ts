@@ -197,14 +197,15 @@ describe("TurnStallService", () => {
         yield* replay.reasoning(repetitions);
         yield* TestClock.adjust("1 minute");
       }
+      yield* TestClock.adjust("3 minutes");
       expect(yield* replay.actions).toEqual([
         {
           type: "system_notice",
           message:
-            "No progress for 5m. No tool call or assistant message has been recorded. T3 Code will interrupt this turn if it stays idle.",
+            "No progress for 8m. No tool call or assistant message has been recorded. T3 Code will interrupt this turn if it stays idle.",
         },
       ]);
-      yield* TestClock.adjust("6 minutes");
+      yield* TestClock.adjust("3 minutes");
       yield* replay.reasoning(20);
       expect(yield* replay.actions).toHaveLength(1);
       yield* TestClock.adjust("1 minute");
@@ -302,7 +303,7 @@ describe("TurnStallService", () => {
       yield* replay.item("in-flight", { ...work, status: "completed" });
       yield* TestClock.adjust("4 minutes");
       expect(yield* replay.actions).toEqual([]);
-      yield* TestClock.adjust("1 minute");
+      yield* TestClock.adjust("4 minutes");
       expect(yield* replay.actions).toMatchObject([{ type: "system_notice" }]);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -320,7 +321,7 @@ describe("TurnStallService", () => {
       yield* replay.setStatus("running");
       yield* TestClock.adjust("4 minutes");
       expect(yield* replay.actions).toEqual([]);
-      yield* TestClock.adjust("1 minute");
+      yield* TestClock.adjust("4 minutes");
       expect(yield* replay.actions).toHaveLength(1);
       yield* replay.setStatus("completed");
       yield* TestClock.adjust("20 minutes");

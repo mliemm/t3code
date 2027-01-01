@@ -913,11 +913,11 @@ export const TurnStallSettings = Schema.Struct({
 export type TurnStallSettings = typeof TurnStallSettings.Type;
 
 export const resolveTurnStall = (settings?: TurnStallSettings) => {
-  const warning = settings?.warnAfterMinutes ?? 5;
+  const warning = settings?.warnAfterMinutes ?? 8;
   const interrupt = settings?.interruptAfterMinutes ?? 12;
   return {
     // Keep a warning ahead of a shortened interrupt threshold.
-    warnAfterMs: (warning < interrupt ? warning : interrupt * (5 / 12)) * 60_000,
+    warnAfterMs: (warning < interrupt ? warning : interrupt * (8 / 12)) * 60_000,
     interruptAfterMs: interrupt * 60_000,
   };
 };
